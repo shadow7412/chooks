@@ -12,11 +12,13 @@ RFID chicken attendance monitoring for Home Assistant. A small HA custom integra
 
 ### Dashboard and management (0.2 beta)
 
-After installing and setting up Chooks, add **Chooks attendance** from the dashboard card picker (or use `type: custom:chooks-attendance`). It shows attendance, last seen, last bay and overdue states, with one **Manage** link for administrators. The Chooks sidebar panel manages names, optional editable printed identifiers and visit history, with a confirmation before deleting a chicken.
+After installing and setting up Chooks, add **Chooks attendance** from the dashboard card picker (or use `type: custom:chooks-attendance`). It shows attendance, last seen, last bay and overdue states, with one **Manage** link for administrators. The Chooks sidebar panel manages names, optional editable printed identifiers and visit history, with a confirmation before retiring a chicken.
+
+The Readers tab shows the native ESPHome devices, connectivity, signal, pending scans, and antenna diagnostics. Reports provides a date-filtered visit log and a daily attendance grid; both include retired chickens and export CSV.
 
 The printed identifier is stored separately from the immutable scanned RFID. No external lookup is performed in this version. The panel uses Home Assistant's authenticated WebSocket connection; edits, history and deletion require administrator privileges. Administration lives in the panel. If you use YAML-mode Lovelace resources, add `url: /chooks/frontend/attendance.js` with `type: module` to your configured resources list; the integration registers storage-mode resources automatically.
 
-The beta upgrades a v1 Chooks SQLite database in place, keeping existing observations and aliases. Back up the Home Assistant configuration before installing it; if reverting to 0.1.0, restore the pre-beta Chooks database (0.1.0 cannot open the newer schema). The API-only beta requires both the integration and matching reader firmware; do not mix it with older MQTT-based firmware.
+The beta upgrades a v1 or v2 Chooks SQLite database in place, keeping existing observations and aliases. Back up the Home Assistant configuration before installing it; if reverting to 0.1.0, restore the pre-beta Chooks database (0.1.0 cannot open the newer schema). The API-only beta requires both the integration and matching reader firmware; do not mix it with older MQTT-based firmware.
 
 ### Git-backed reader setup (recommended)
 
@@ -84,10 +86,10 @@ packages:
 ## Data and behaviour
 
 - One SQLite database `/config/chooks/chooks.db` is the source of truth. Native HA sensor states are a projection, not authoritative history. Replacing an ESP32 does not erase data.
-- Each tag is the immutable identifier. A new tag automatically gets its RFID as its alias; edit the alias in the management panel. Native sensor labels update on rename with unchanged Chooks unique IDs.
+- Each chicken has a lifetime ID; tags can be reused once a chicken retires. A new tag automatically gets its RFID as its alias; edit the alias in the management panel. Native sensor labels update on rename with unchanged chicken-lifetime unique IDs.
 - Recorded observations have a stable event ID, UTC timestamp, RFID, reader ID, bay. SQLite rejects duplicate event IDs. By default, each reader samples at most once per tag per 5 seconds; visits are sequences of detections for the same tag and bay separated by less than 60 seconds. Late buffered observations are sorted by timestamp and can combine two previously separate visits. `scans` is the visit count, not RF packet count.
 - Attendance = distinct local calendar dates with at least one stored observation / calendar days from first detection through today inclusive. Uses HA's time zone (e.g. Australia/Melbourne), including detections crossing midnight. The status and attendance refresh every minute, even without detections: green <24 hours, yellow 24 hours to <7 days, red ≥7 days. An unknown/unavailable timestamp is shown grey on the supplied card.
-- Each chicken has visits, first/last seen, last bay, days attended, days registered, attendance and status; the management panel edits the name/printed tag and deletes records. Shared aggregate sensors show registered chickens and total visits. The panel deletes that chicken and its SQLite observation history; old queued sightings from before deletion cannot re-register it. A new detection after deletion registers it from scratch. Existing HA Recorder history is not deliberately purged by Chooks.
+- Each chicken has visits, first/last seen, last bay, days attended, days registered, attendance and status; the management panel edits the name/printed tag and retires chickens. Shared aggregate sensors show registered chickens and total visits. The panel retires a chicken, retaining its identity and entire visit history in reports while freeing the RFID for a new chicken. Old queued sightings from before retirement cannot re-register it. A new detection registers a separate identity. Existing HA Recorder history is not deliberately purged by Chooks.
 - The `visits` SQL view groups observations into arrival/last-detected timestamps by tag and bay. It is not a reliable dwell duration if the tag leaves RF range intermittently. Raw sampled observations are preserved for future analytics.
 
 ## Protocol
@@ -113,7 +115,7 @@ Include the **Home Assistant configuration** in automatic backups. `backup.py` u
 - ESP32-WROOM-32D: GPIO16 RX, GPIO17 TX, MAX3232 (3.3 V), RFIDRW-E-232 Rev C reader (separate 9 V supply, common ground). Known working UART 9600 baud, 8 data bits, no parity, 2 stop bits; GPIO2 LED. `Measure Antenna Frequency` sends `MOF` and updates the kHz diagnostic sensor. Antenna tuning and range are separate hardware work.
 - The scanner buffers at most 512 observations by default **in RAM**; a power failure/reboot before HA acknowledges them loses those observations. The reader logs queue overflow and unsynchronised time instead of silently inventing dates. Hardware replacement preserves all committed database records, not unacknowledged RAM events. Wi-Fi remains connected for this first version; energy optimisation and durable local buffering are future work. API/Wi-Fi disconnect reboot timers are disabled to protect the in-memory queue.
 - The first version retains every sampled observation and computes summary queries on demand. Long-running installations with continuous detection will need measurement and potentially archival/compaction; no automatic deletion of history.
-- Deleting/re-registering within the same second may require waiting a second (deletion cutoff uses integer Unix seconds).
+- Retiring/re-registering within the same second may require waiting a second (retirement cutoff uses integer Unix seconds).
 - Each reader must have a unique bay number.
 
 ## Tests

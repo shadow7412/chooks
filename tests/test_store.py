@@ -117,10 +117,40 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.snapshot(10)["scans"], 1)
         self.assertEqual(self.store.inactive_tags(), [])
 
+    def test_retirement_keeps_old_history_and_reuse_has_new_identity(self):
+        self.scan(0)
+        self.store.edit(TAG, "Old hen", "17")
+        old_id = self.snapshot()["id"]
+        self.store.delete(TAG, self.start+5)
+        self.assertFalse(self.scan(0))
+        self.assertTrue(self.scan(10))
+        self.assertNotEqual(old_id, self.snapshot(10)["id"])
+        self.store.edit(TAG, "New hen", "17")
+        report = self.store.report("events", "2026-12-22", "2026-12-23", 0)
+        self.assertEqual([r[3] for r in report["rows"]], ["New hen","Old hen"])
+        self.assertNotEqual(report["rows"][0][8],report["rows"][1][8])
+        self.assertEqual(report["rows"][0][9],"")
+        self.assertTrue(report["rows"][1][9])
+
     def test_duplicate_id_cannot_create_orphan(self):
         self.scan(0)
         self.assertFalse(self.scan(1, seq=0, tag="999_000000000002"))
         self.assertEqual(len(self.store.snapshot(self.start + 1)), 1)
+
+    def test_event_and_attendance_reports(self):
+        self.scan(0)
+        self.scan(10)  # crosses midnight; one continuous visit, two attendance dates
+        self.scan(100)
+        self.store.edit(TAG, "=formula", "A-17")
+        events = self.store.report("events", "2026-12-22", "2026-12-23", 0)
+        self.assertEqual(len(events["rows"]), 2)
+        self.assertEqual(events["rows"][0][0], "Visit")
+        matrix = self.store.report("attendance", "2026-12-22", "2026-12-23", 0)
+        self.assertEqual(matrix["rows"][0][5:], [1, 2, 2, 3])
+        exported = self.store.report("events", "2026-12-22", "2026-12-23")
+        self.assertIn("'=formula", exported["csv"])
+        with self.assertRaises(ValueError):
+            self.store.report("events", "2026-12-23", "2026-12-22", 0)
 
     def test_invalid_payload(self):
         data = {"event_id":"r_abc", "tag":TAG,"bay":"bay_1","timestamp":self.start}

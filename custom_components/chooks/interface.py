@@ -1,6 +1,7 @@
 """Authenticated UI commands and integration-owned frontend resources."""
 import hashlib
 import logging
+import re
 from pathlib import Path
 import time
 
@@ -9,6 +10,7 @@ from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.lovelace.const import LOVELACE_DATA, MODE_STORAGE
 from homeassistant.core import callback
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import DOMAIN
 from .store import TAG
@@ -110,6 +112,69 @@ async def delete(hass, connection, msg):
     connection.send_result(msg["id"])
 
 
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    "type": "chooks/report", "kind": str, "start": str, "end": str,
+    "offset": int, "export": bool,
+})
+@websocket_api.async_response
+async def report(hass, connection, msg):
+    registry = registry_or_error(hass, connection, msg)
+    if registry is None:
+        return
+    if msg["offset"] < 0:
+        connection.send_error(msg["id"], "invalid_format", "Invalid offset")
+        return
+    try:
+        async with registry.lock:
+            result = await registry.db(registry.store.report, msg["kind"], msg["start"],
+                                       msg["end"], None if msg.get("export") else msg["offset"])
+    except (ValueError, OverflowError) as exc:
+        connection.send_error(msg["id"], "invalid_format", str(exc))
+        return
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({"type": "chooks/readers"})
+@callback
+def readers(hass, connection, msg):
+    """Use HA's configured ESPHome devices, including offline readers."""
+    devices = dr.async_get(hass)
+    entities = er.async_get(hass)
+    rows = []
+    for entry in hass.config_entries.async_entries("esphome"):
+        candidates = dr.async_entries_for_config_entry(devices, entry.entry_id)
+        for device in candidates:
+            name = entry.data.get("device_name") or device.name or entry.title
+            match = re.fullmatch(r"chooks[- ]bay[- ]([0-9]+)", name, re.IGNORECASE)
+            if not match:
+                continue
+            diagnostics = {}
+            actions = {}
+            present = False
+            for entity in er.async_entries_for_device(entities, device.id):
+                if entity.platform != "esphome":
+                    continue
+                state = hass.states.get(entity.entity_id)
+                if state and state.state not in ("unavailable", "unknown"):
+                    present = True
+                label = (entity.original_name or "").lower()
+                for key, search in (("signal", "wifi signal"), ("pending", "pending scans"),
+                                    ("frequency", "antenna frequency"), ("uptime", "uptime")):
+                    if label == search or label.endswith(" " + search):
+                        diagnostics[key] = state.state if state else None
+                if entity.domain == "update":
+                    actions["update"] = entity.entity_id
+                if entity.domain == "button" and label.endswith("measure antenna frequency"):
+                    actions["measure"] = entity.entity_id
+            rows.append({"id": device.id, "bay": int(match[1]),
+                         "name": device.name_by_user or device.name or entry.title,
+                         "online": present, "diagnostics": diagnostics, "actions": actions,
+                         "allow_actions": bool(entry.options.get("allow_service_calls"))})
+    connection.send_result(msg["id"], sorted(rows, key=lambda row: row["bay"]))
+
+
 async def async_setup_interface(hass):
     directory = Path(__file__).parent / "www"
     # Static routes and websocket handlers stay installed for this Core process.
@@ -120,7 +185,7 @@ async def async_setup_interface(hass):
             StaticPathConfig(PANEL, str(directory / "manage.js"), False),
             StaticPathConfig("/chooks/frontend/shared.js", str(directory / "shared.js"), False),
         ])
-        for command in (snapshot, subscribe, history, edit, delete):
+        for command in (snapshot, subscribe, history, edit, delete, report, readers):
             websocket_api.async_register_command(hass, command)
         hass.data[REGISTERED] = True
 

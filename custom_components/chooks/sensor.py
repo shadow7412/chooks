@@ -39,7 +39,7 @@ class ChooksSensor(SensorEntity):
     def update_value(self, label, value):
         self._attr_name = label
         self._attr_native_value = datetime.fromisoformat(value) if self.field in ("first_seen", "last_seen") else value
-        if self.hass is not None:
+        if getattr(self, 'hass', None) is not None:
             self.async_write_ha_state()
             registry = er.async_get(self.hass)
             entity = registry.async_get(self.entity_id)
@@ -60,7 +60,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         }
         for tag, row in rows.items():
             for field, (title, extra) in FIELDS.items():
-                desired[tag, field] = (f"{row['name']} {title}", row[field], extra)
+                desired[f"hen_{row['id']}", field] = (f"{row['name']} {title}", row[field], extra)
         new = []
         for key, (label, value, extra) in desired.items():
             if key in entities:

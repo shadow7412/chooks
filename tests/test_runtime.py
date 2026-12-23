@@ -66,7 +66,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         await self.registry.delete(TAG)
         self.assertEqual(self.registry.hens, {})
         self.assertEqual(await self.registry.record_visit(self.call()), {"event_id": "r_nonce_1"})
-        self.assertEqual(self.count(), 0)
+        self.assertEqual(self.count(), 1)
 
     async def test_backup_freezes_database_and_ack(self):
         await backup.async_pre_backup(self.hass)

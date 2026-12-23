@@ -1,6 +1,6 @@
 import { RegistryElement, style, esc, attendance, badge, time } from "./shared.js";
 class ChooksManage extends RegistryElement {
-  constructor() { super(); this.selected = null; this.editing = false; this.visits = []; this.nextOffset = null; this.message = ""; this.problem = ""; this.busy = false; }
+  constructor() { super(); this.selected = null; this.editing = false; this.visits = []; this.nextOffset = null; this.message = ""; this.problem = ""; this.busy = false; this.tab = "flock"; this.reportKind = "events"; this.reportData = null; this.readerData = null; this.reportBusy = false; }
   render() {
     if (this.editing && this.shadowRoot.getElementById("edit")) return;
     const rows = this.rows || [];
@@ -25,16 +25,38 @@ class ChooksManage extends RegistryElement {
       .stats strong { display:block;margin-top:3px; }
       .visit { border-top:1px solid var(--divider-color);padding:12px 0;display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px; }
       .notice { padding:10px 0; }
+      nav { display:flex;gap:8px;flex-wrap:wrap;margin:16px 0; }
+      nav .active {border-color:var(--primary-color);color:var(--primary-color)}
+      .report-controls {display:flex;gap:12px;flex-wrap:wrap;align-items:end}
+      .report-controls input {width:auto}
+      .scroll {overflow:auto;max-width:100%;margin:15px 0}
+      table {border-collapse:collapse;white-space:nowrap;width:100%}
+      th,td {border-bottom:1px solid var(--divider-color);padding:10px;text-align:left}
+      th {background:var(--secondary-background-color)}
+      td:first-child,th:first-child {position:sticky;left:0;background:var(--card-background-color)}
+      .seen {background:color-mix(in srgb,var(--success-color,#2e9e55) 20%,transparent)}
+      .reader {margin:12px 0}
       .rfid { overflow-wrap:anywhere;word-break:break-word; }
       @media(max-width:720px){main{padding:14px}.layout{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}section{padding:14px}}
     </style><main><header><div><h1>Chooks</h1><p class="muted">Manage your flock and visit history</p></div><span>`+rows.length+' registered</span></header>'+
       (this.error?'<p class="error" role="alert">'+esc(this.error)+'</p><button id="retry">Retry</button>':'')+
       (this.message?'<p class="notice" role="status">'+esc(this.message)+'</p>':'')+
       (this.problem?'<p class="error" role="alert">'+esc(this.problem)+'</p>':'')+
+      '<nav aria-label="Chooks sections">'+[["flock","Flock"],["readers","Readers"],["reports","Reports"]].map(([id,label])=>'<button data-tab="'+id+'" class="'+(this.tab===id?'active':'')+'">'+label+'</button>').join("")+'</nav>'+
+      (this.tab==="readers"?this.readerView():this.tab==="reports"?this.reportView():
       '<div class="layout"><section><h2>Flock</h2>'+
       (this.rows===null?'<p class="empty">Loading…</p>':!rows.length?'<p class="empty">Scan a tag to register a chicken.</p>':sorted.map(x=>'<button class="hen '+(x.tag===this.selected?'active':'')+'" data-tag="'+esc(x.tag)+'"><span><b>'+esc(x.name)+'</b><small class="muted">'+esc(x.printed_tag||x.tag)+'</small><small>'+badge(x)+'</small></span><b>'+esc(x.attendance)+'%</b></button>').join(""))+
-      '</section><section>'+(hen?this.details(hen):'<p class="empty">Choose a chicken to edit its details and see its visits.</p>')+'</section></div></main>';
+      '</section><section>'+(hen?this.details(hen):'<p class="empty">Choose a chicken to edit its details and see its visits.</p>')+'</section></div>')+'</main>';
     const byId = id=>this.shadowRoot.getElementById(id);
+    this.shadowRoot.querySelectorAll("button[data-tab]").forEach(button=>button.addEventListener("click",()=>this.selectTab(button.dataset.tab)));
+    byId("reader-refresh")?.addEventListener("click",()=>this.loadReaders());
+    this.shadowRoot.querySelectorAll("button[data-measure]").forEach(button=>button.addEventListener("click",async()=>{
+      try { await this.hass.callService("button","press",{entity_id:button.dataset.measure}); await this.loadReaders(); }
+      catch(err){this.problem=err.message||"Could not measure frequency";this.render();}
+    }));
+    byId("report-form")?.addEventListener("submit",e=>{e.preventDefault();this.startDate=byId("start-date").value;this.endDate=byId("end-date").value;this.reportKind=byId("report-kind").value;this.loadReport(0);});
+    byId("report-more")?.addEventListener("click",()=>this.loadReport(this.reportData.next_offset));
+    byId("report-export")?.addEventListener("click",()=>this.exportReport());
     this.shadowRoot.querySelectorAll("button[data-tag]").forEach(button=>button.addEventListener("click",()=>this.select(button.dataset.tag)));
     byId("retry")?.addEventListener("click",()=>this.retry());
     byId("edit")?.addEventListener("submit",e=>{e.preventDefault();this.save(hen,byId("name").value,byId("printed").value);});
@@ -44,9 +66,64 @@ class ChooksManage extends RegistryElement {
     byId("delete")?.addEventListener("click",()=>this.remove(hen));
     byId("more")?.addEventListener("click",()=>this.loadHistory(this.nextOffset));
   }
+  selectTab(tab) {
+    if(this.busy || (this.editing && !window.confirm("Discard unsaved changes?")))return;
+    this.editing=false;this.tab=tab;this.problem="";this.message="";
+    if(tab==="readers")this.loadReaders();
+    else if(tab==="reports") {
+      if(!this.startDate) {
+        const zone=this.hass?.config?.time_zone;
+        const date=new Date(), previous=new Date(date.getTime()-13*86400000);
+        const day=d=>new Intl.DateTimeFormat("en-CA",{year:"numeric",month:"2-digit",day:"2-digit",timeZone:zone}).format(d);
+        this.startDate=day(previous); this.endDate=day(date);
+      }
+      this.loadReport(0);
+    }
+    this.render();
+  }
+  async loadReaders() {
+    try {this.readerData=await this.call("chooks/readers");this.problem="";}
+    catch(err){this.problem=err.message||"Could not load readers";}
+    this.render();
+  }
+  readerView() {
+    const row=this.readerData;
+    return '<section><header><h2>ESPHome readers</h2><button id="reader-refresh">Refresh</button></header>'+
+      (row===null?'<p>Loading…</p>':!row.length?'<p class="empty">Add a Chooks reader through the ESPHome integration.</p>':row.map(r=>'<div class="reader"><h2>'+esc(r.name)+' · Bay '+esc(r.bay)+'</h2><span class="'+(r.online?'green':'red')+'">'+(r.online?'Online':'Offline')+'</span> · '+(r.allow_actions?'Actions enabled':'Enable HA actions in ESPHome settings')+
+      '<div class="stats"><div>Wi-Fi<strong>'+esc(r.diagnostics.signal??"Unknown")+' dBm</strong></div><div>Pending scans<strong>'+esc(r.diagnostics.pending??"Unknown")+'</strong></div><div>Antenna frequency<strong>'+esc(r.diagnostics.frequency??"Unknown")+' kHz</strong></div><div>Uptime<strong>'+esc(r.diagnostics.uptime??"Unknown")+' s</strong></div></div><div class="actions"><a class="button" href="/config/devices/device/'+encodeURIComponent(r.id)+'">Manage device</a>'+
+      (r.actions.measure&&r.online?'<button data-measure="'+esc(r.actions.measure)+'">Measure antenna</button>':'')+'</div></div>').join(""))+'</section>';
+  }
+  reportView() {
+    const data=this.reportData;
+    return '<section><h2>Reports</h2><form id="report-form" class="report-controls"><div><label for="report-kind">View</label><select id="report-kind"><option value="events"'+(this.reportKind==="events"?' selected':'')+'>Event log</option><option value="attendance"'+(this.reportKind==="attendance"?' selected':'')+'>Daily attendance</option></select></div><div><label for="start-date">From</label><input type="date" id="start-date" required value="'+esc(this.startDate||"")+'"></div><div><label for="end-date">To</label><input type="date" id="end-date" required value="'+esc(this.endDate||"")+'"></div><button type="submit"'+(this.reportBusy?' disabled':'')+'>Apply</button><button type="button" id="report-export"'+(!data||this.reportBusy?' disabled':'')+'>Export CSV</button></form>'+
+      (this.reportBusy?'<p class="muted">Loading…</p>':'')+
+      (data?'<p class="muted">'+(this.reportKind==="events"?'One row per visit. Timestamps are UTC. Retired chickens remain included.':'Visit counts per local day and bay. Retired chickens remain included.')+'</p><div class="scroll"><table><thead><tr>'+data.columns.map(c=>'<th>'+esc(c)+'</th>').join("")+'</tr></thead><tbody>'+data.rows.map(row=>'<tr>'+row.map((cell,i)=>'<td'+(this.reportKind==="attendance"&&i>=5&&i<row.length-2&&Number(cell)>0?' class="seen"':'')+'>'+esc(cell)+'</td>').join("")+'</tr>').join("")+'</tbody></table></div>'+
+      (!data.rows.length?'<p class="empty">No records in this date range.</p>':'')+
+      (data.next_offset!==null?'<button id="report-more"'+(this.reportBusy?' disabled':'')+'>Load more</button>':''):'')+'</section>';
+  }
+  async loadReport(offset) {
+    if(this.reportBusy)return;
+    this.reportBusy=true;this.problem="";
+    if(offset===0)this.reportData=null;
+    this.render();
+    try {
+      const result=await this.call("chooks/report",{kind:this.reportKind,start:this.startDate,end:this.endDate,offset,export:false});
+      this.reportData=offset===0?result:{...result,rows:[...this.reportData.rows,...result.rows]};
+    } catch(err){this.problem=err.message||"Could not load report";}
+    finally{this.reportBusy=false;this.render();}
+  }
+  async exportReport() {
+    try {
+      const result=await this.call("chooks/report",{kind:this.reportKind,start:this.startDate,end:this.endDate,offset:0,export:true});
+      const blob=new Blob(["\ufeff",result.csv],{type:"text/csv;charset=utf-8"});
+      const url=URL.createObjectURL(blob),link=document.createElement("a");
+      link.href=url;link.download="chooks-"+this.reportKind+"-"+this.startDate+"-"+this.endDate+".csv";
+      link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    } catch(err){this.problem=err.message||"Could not export report";this.render();}
+  }
   details(hen) {
     const disabled=this.busy?' disabled':'';
-    return '<h2>'+esc(hen.name)+'</h2><div class="muted rfid">RFID · '+esc(hen.tag)+'</div><form id="edit"><label for="name">Name</label><input id="name" maxlength="64" value="'+esc(hen.name)+'"'+disabled+'><label for="printed">Printed tag</label><input id="printed" value="'+esc(hen.printed_tag||"")+'" placeholder="Optional printed identifier"'+disabled+'><div class="actions"><button type="submit"'+disabled+'>Save</button><button type="button" id="cancel"'+disabled+'>Cancel</button><button type="button" class="danger" id="delete"'+disabled+'>Delete chicken</button></div></form>'+
+    return '<h2>'+esc(hen.name)+'</h2><div class="muted rfid">RFID · '+esc(hen.tag)+'</div><form id="edit"><label for="name">Name</label><input id="name" maxlength="64" value="'+esc(hen.name)+'"'+disabled+'><label for="printed">Printed tag</label><input id="printed" value="'+esc(hen.printed_tag||"")+'" placeholder="Optional printed identifier"'+disabled+'><div class="actions"><button type="submit"'+disabled+'>Save</button><button type="button" id="cancel"'+disabled+'>Cancel</button><button type="button" class="danger" id="delete"'+disabled+'>Retire chicken</button></div></form>'+
       '<div class="stats"><div class="muted">Attendance '+attendance(hen)+'</div><div class="muted">Visits<strong>'+esc(hen.scans)+'</strong></div><div class="muted">Last seen<strong>'+esc(time(hen.last_seen))+'</strong></div><div class="muted">Last bay<strong>'+esc(hen.last_bay)+'</strong></div></div><h2>Visit history</h2>'+
       (this.visits.length?this.visits.map(v=>'<div class="visit"><span><strong>'+esc(time(v.arrived_at))+'</strong><br><span class="muted">Last detected: '+esc(time(v.last_detected_at))+'</span></span><span>'+esc(v.bay)+'<br><span class="muted">'+esc(v.observation_count)+' observations</span></span></div>').join(""):'<p class="empty">No visits loaded.</p>')+
       (this.nextOffset!==null?'<button id="more">Load more visits</button>':'');
@@ -70,10 +147,10 @@ class ChooksManage extends RegistryElement {
     finally {this.busy=false;if(this.editing){this.shadowRoot.querySelectorAll("#edit input,#edit button").forEach(el=>el.disabled=false);}else this.render();}
   }
   async remove(hen) {
-    if(this.busy||!window.confirm("Permanently delete "+hen.name+" and its recorded visit history? A new RFID scan will register it again."))return;
+    if(this.busy||!window.confirm("Retire "+hen.name+"? Its history remains in reports and this RFID can be reused."))return;
     this.busy=true;this.editing=false;this.problem="";this.render();
-    try {await this.call("chooks/delete",{tag:hen.tag,confirm:hen.tag});this.selected=null;this.visits=[];this.message="Chicken deleted";await this.refresh();}
-    catch(err){this.problem=err.message||"Could not delete";}
+    try {await this.call("chooks/delete",{tag:hen.tag,confirm:hen.tag});this.selected=null;this.visits=[];this.message="Chicken retired";await this.refresh();}
+    catch(err){this.problem=err.message||"Could not retire";}
     finally{this.busy=false;this.render();}
   }
 }

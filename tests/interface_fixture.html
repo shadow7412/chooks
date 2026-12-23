@@ -19,6 +19,11 @@ const listeners = new Set();
 const update=()=>listeners.forEach(fn=>fn({}));
 const hass={user:{is_admin:true},connection:{async subscribeMessage(fn){listeners.add(fn);return ()=>listeners.delete(fn);}},
  async callWS(msg){
+   if(msg.type==="chooks/readers")return [{id:"fixture",bay:1,name:"Chooks Bay 1",online:true,allow_actions:true,diagnostics:{signal:-42,pending:0,frequency:134.2,uptime:120},actions:{measure:"button.fixture"}}];
+   if(msg.type==="chooks/report"){
+     if(msg.export)return {csv:"Event,Chicken\nVisit,Hen Solo\n"};
+     return msg.kind==="events"?{columns:["Event","Arrival","Chicken"],rows:[["Visit","2026-12-23","Hen Solo"]],next_offset:null}:{columns:["Chicken","RFID","Printed tag","Chicken ID","Retired","2026-12-23","Days seen","Visits"],rows:[["Hen Solo","999_000000000001","A17",1,"",2,1,2]],next_offset:null};
+   }
    if(msg.type==="chooks/snapshot")return structuredClone(rows);
    if(msg.type==="chooks/history")return {visits:[{bay:"Bay 1",arrived_at:new Date(now-3600000).toISOString(),last_detected_at:new Date(now-3500000).toISOString(),observation_count:8}],next_offset:null};
    if(msg.type==="chooks/edit"){const row=rows.find(r=>r.tag===msg.tag);row.name=msg.name;row.printed_tag=msg.printed_tag;update();return;}

@@ -32,7 +32,7 @@ class InterfaceTests(IsolatedAsyncioTestCase):
              patch.object(interface.panel_custom, "async_register_panel", new_callable=AsyncMock) as panel, \
              patch.object(interface.frontend, "async_remove_panel") as remove_panel:
             await interface.async_setup_interface(hass)
-            self.assertEqual(register.call_count, 5)
+            self.assertEqual(register.call_count, 7)
             self.assertEqual(len(rows), 1)
             self.assertTrue(panel.call_args.kwargs["require_admin"])
             self.assertTrue(rows[0]["url"].startswith(interface.CARD+"?v="))
@@ -41,11 +41,11 @@ class InterfaceTests(IsolatedAsyncioTestCase):
             remove_panel.assert_called_once_with(hass, interface.PANEL_PATH)
             await interface.async_setup_interface(hass)
             self.assertEqual(hass.http.async_register_static_paths.await_count, 1)
-            self.assertEqual(register.call_count, 5)
+            self.assertEqual(register.call_count, 7)
 
     async def test_admin_commands_reject_regular_user(self):
         connection = Mock(user=SimpleNamespace(is_admin=False))
-        for command in (interface.edit, interface.delete, interface.history):
+        for command in (interface.edit, interface.delete, interface.history, interface.report, interface.readers):
             with self.subTest(command=command.__name__), self.assertRaises(Unauthorized):
                 command(Mock(), connection, {"id": 1, "tag": TAG, "confirm": TAG})
         connection.send_result.assert_not_called()
