@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>Chooks — cybernetic hen</title>
+  <defs>
+    <radialGradient id="background" cx="36%" cy="22%" r="87%">
+      <stop offset="0" stop-color="#6840bd"/>
+      <stop offset="1" stop-color="#24133f"/>
+    </radialGradient>
+    <linearGradient id="plate" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#594b81"/><stop offset="1" stop-color="#201a32"/>
+    </linearGradient>
+  </defs>
+  <circle cx="256" cy="256" r="256" fill="url(#background)"/>
+  <circle cx="256" cy="256" r="229" fill="none" stroke="#a88de5" stroke-opacity=".25" stroke-width="5"/>
+  <!-- Comb and wattle: the characteristic silhouette of a hen. -->
+  <path d="M196 163 C161 125 169 96 191 93 C207 91 219 106 224 119 C217 85 231 63 255 68 C277 73 281 96 283 113 C296 90 323 93 332 112 C344 137 323 158 311 167 Z" fill="#ee637d" stroke="#351b4e" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M310 273 C352 264 371 286 361 309 C352 330 323 331 309 319 C287 351 272 335 276 314 Z" fill="#ee637d" stroke="#351b4e" stroke-width="9" stroke-linejoin="round"/>
+  <!-- Neck feathers and head. -->
+  <path d="M111 401 C155 372 182 331 184 286 C155 270 149 232 166 194 C183 153 222 137 254 139 C316 137 361 178 362 224 C365 249 353 269 334 281 C318 294 312 316 318 339 C324 359 348 382 375 397 C338 427 297 451 251 451 C193 450 146 432 111 401 Z" fill="#fff5e5" stroke="#351b4e" stroke-width="11" stroke-linejoin="round"/>
+  <path d="M111 401 C176 416 204 386 228 359 L247 396 L278 364 L298 411 C325 410 347 406 375 397 C337 432 295 451 251 451 C193 450 146 432 111 401Z" fill="#e1d6f3"/>
+  <path d="M352 220 L424 252 L355 275 L338 255 Z" fill="#ffc45e" stroke="#351b4e" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M350 250 L414 252" fill="none" stroke="#b96a48" stroke-width="5" stroke-linecap="round"/>
+  <!-- Asymmetric cybernetic ocular implant. -->
+  <path d="M267 162 C303 156 335 174 348 203 L355 233 L329 273 L284 286 L247 264 L231 222 L245 182 Z" fill="url(#plate)" stroke="#34214f" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M257 182 L234 178 L214 196 M246 263 L224 280 L204 280 M324 270 L333 295" fill="none" stroke="#8a69d2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="294" cy="224" r="43" fill="#171226" stroke="#bca6f4" stroke-width="8"/>
+  <circle cx="294" cy="224" r="30" fill="#2b1e58" stroke="#ae8aff" stroke-width="6"/>
+  <circle cx="294" cy="224" r="17" fill="#68e6f4"/>
+  <circle cx="294" cy="224" r="8" fill="#ffffff"/>
+  <path d="M294 184 V195 M294 253 V264 M254 224 H265 M323 224 H334" stroke="#8e74dc" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="252" cy="177" r="5" fill="#68e6f4"/><circle cx="327" cy="275" r="5" fill="#68e6f4"/>
+  <!-- Small RFID radio-wave device motif. -->
+  <path d="M195 322 Q219 296 240 322 M204 333 Q218 317 231 333" fill="none" stroke="#7956b7" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="218" cy="343" r="5.5" fill="#7956b7"/>
+</svg>
