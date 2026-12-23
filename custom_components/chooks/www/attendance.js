@@ -29,8 +29,8 @@ class ChooksAttendance extends RegistryElement {
       .summary { display:flex; flex-wrap:wrap; gap:10px; margin:16px 0; }
       .summary div { flex:1; border-radius:12px; background:var(--secondary-background-color); padding:12px;min-width:85px; }
       .summary strong { font-size:24px; display:block; }
-      .hen { display:grid; grid-template-columns:29px minmax(0,1fr) 68px;align-items:center;gap:10px;padding:12px 0;border-top:1px solid var(--divider-color); }
-      .chicken-icon { width:29px; height:29px; display:block; }
+      .hen { display:grid; grid-template-columns:40px minmax(0,1fr) 68px;align-items:center;gap:10px;padding:12px 0;border-top:1px solid var(--divider-color); }
+      .chicken-icon { width:40px; height:40px; display:block; }
       .hen strong { display:block;overflow-wrap:anywhere; }
       .details { font-size:12px;margin-top:6px;overflow-wrap:anywhere; }
       .status { font-size:12px;margin:5px 0; }
