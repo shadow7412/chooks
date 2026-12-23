@@ -8,9 +8,11 @@
     <linearGradient id="plate" x1="0" y1="0" x2="1" y2="1">
       <stop stop-color="#594b81"/><stop offset="1" stop-color="#201a32"/>
     </linearGradient>
+    <clipPath id="inner"><circle cx="256" cy="256" r="229"/></clipPath>
   </defs>
   <circle cx="256" cy="256" r="256" fill="url(#background)"/>
-  <circle cx="256" cy="256" r="229" fill="none" stroke="#a88de5" stroke-opacity=".25" stroke-width="5"/>
+  <g clip-path="url(#inner)">
+  <g transform="translate(256 256) scale(1.13) translate(-294 -224)">
   <!-- Comb and wattle: the characteristic silhouette of a hen. -->
   <path d="M196 163 C161 125 169 96 191 93 C207 91 219 106 224 119 C217 85 231 63 255 68 C277 73 281 96 283 113 C296 90 323 93 332 112 C344 137 323 158 311 167 Z" fill="#ee637d" stroke="#351b4e" stroke-width="10" stroke-linejoin="round"/>
   <path d="M310 273 C352 264 371 286 361 309 C352 330 323 331 309 319 C287 351 272 335 276 314 Z" fill="#ee637d" stroke="#351b4e" stroke-width="9" stroke-linejoin="round"/>
@@ -28,6 +30,9 @@
   <circle cx="294" cy="224" r="8" fill="#ffffff"/>
   <path d="M294 184 V195 M294 253 V264 M254 224 H265 M323 224 H334" stroke="#8e74dc" stroke-width="4" stroke-linecap="round"/>
   <circle cx="252" cy="177" r="5" fill="#68e6f4"/><circle cx="327" cy="275" r="5" fill="#68e6f4"/>
+  </g>
   <!-- Wireless signal above the hen, not on her feathers. -->
-  <path d="M215 43 Q255 8 295 43 M230 57 Q255 35 280 57" fill="none" stroke="#68e6f4" stroke-width="8" stroke-linecap="round"/>
+  <path d="M211 52 Q256 12 301 52 M229 67 Q256 45 283 67" fill="none" stroke="#68e6f4" stroke-width="8" stroke-linecap="round"/>
+  </g>
+  <circle cx="256" cy="256" r="229" fill="none" stroke="#a88de5" stroke-opacity=".25" stroke-width="5"/>
 </svg>
