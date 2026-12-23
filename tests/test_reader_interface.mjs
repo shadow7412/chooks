@@ -85,7 +85,16 @@ card.rows=["green","yellow","red"].map((status,i)=>({name:"Hen "+i,status,attend
 card.render();
 const icons=[...card.shadowRoot.querySelectorAll(".chicken-icon")];
 assert.equal(icons.length,3);
-assert.equal(icons.every(icon=>icon.getAttribute("aria-hidden")==="true"),true);
+assert.equal(icons.every(icon=>icon.getAttribute("aria-hidden")==="true" && icon.getAttribute("focusable")==="false"),true);
+for (const icon of icons) {
+  assert.equal(icon.getAttribute("viewBox"),"150 101 330 340");
+  assert.equal(icon.querySelector("g").getAttribute("transform"),"translate(630 0) scale(-1 1)");
+  assert.equal(icon.querySelector("g").getAttribute("stroke"),"currentColor");
+  assert.equal(icon.querySelector(".chicken-eye").getAttribute("fill"),"currentColor");
+  assert.equal(icon.querySelector(".chicken-smile").getAttribute("fill"),"none");
+  assert.equal(icon.querySelector('path[stroke-width="12"]').getAttribute("fill"),"var(--card-background-color,#fff)");
+  assert.equal(icon.querySelector(".question-mark"),null);
+}
 for(const status of ["green","yellow","red"]){
   assert.equal(card.shadowRoot.querySelectorAll(".chicken-icon."+status).length,1);
   assert.equal(card.shadowRoot.querySelectorAll(".status."+status).length,1);
@@ -107,6 +116,11 @@ assert.deepEqual([...card.shadowRoot.querySelectorAll(".summary strong")].map(el
 assert.equal(card.shadowRoot.querySelectorAll(".hen,[role=meter],.chicken-icon.green,.chicken-icon.yellow,.chicken-icon.red").length,0);
 assert.equal(card.shadowRoot.querySelectorAll(".empty-state .chicken-icon.muted").length,1);
 assert.equal(card.shadowRoot.querySelectorAll(".empty-state .question-mark").length,1);
+const emptyIcon=card.shadowRoot.querySelector(".empty-state .chicken-icon");
+assert.equal(emptyIcon.querySelector(".question-mark").parentElement,emptyIcon); // question mark is not mirrored
+assert.equal(emptyIcon.querySelector(".question-mark").getAttribute("stroke"),"currentColor");
+assert.equal(emptyIcon.querySelector(".chicken-eye,.chicken-smile"),null);
+assert.equal(emptyIcon.getAttribute("focusable"),"false");
 assert.equal(card.shadowRoot.querySelector(".empty-state .chicken-icon").getAttribute("aria-hidden"),"true");
 assert.equal(card.shadowRoot.querySelector(".empty-state").firstElementChild.tagName.toLowerCase(),"svg");
 assert.match(card.shadowRoot.innerHTML,/No chickens registered. Scan a tag to get started./);

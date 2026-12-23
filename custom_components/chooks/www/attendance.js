@@ -1,9 +1,16 @@
 import { RegistryElement, style, esc, attendance, statusText, time } from "./shared.js";
 // Decorative profile; accompanying text communicates status without relying on colour.
 const statusClass = hen => ["green","yellow","red"].includes(hen.status) ? hen.status : "muted";
-const chickenOutline = "M6.2 6.1C4.9 4.4 5.7 2.5 7.3 2.4c1.1 0 1.8.7 2.1 1.7.2-1.9 1.5-2.9 2.9-2.5 1.2.3 1.7 1.4 1.6 2.8 1.1-1.2 2.8-1 3.4.1.6 1 .2 2.2-.6 3.1a7.4 7.4 0 0 1 2.5 4.4l4 1.8-4.1 2.1c-.5 2.3-2 3.8-4.1 4.9V23H6.6v-3.8a8.8 8.8 0 0 1-.4-13.1Z";
-const chickenHead = (hen,unknown=false) => '<svg class="chicken-icon '+statusClass(hen)+'" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" fill-rule="evenodd" d="'+chickenOutline+(unknown?"":"M15.2 9.2a1.15 1.15 0 1 0 0 2.3 1.15 1.15 0 1 0 0-2.3Z")+'"/>'+
-  (unknown?'<path class="question-mark" fill="none" stroke="var(--card-background-color,#fff)" stroke-width="1.9" stroke-linecap="round" d="M8.5 10.2a3.3 3.3 0 1 1 5.8 2.3c-.7.8-2.5 1.2-2.5 3.3"/><circle fill="var(--card-background-color,#fff)" cx="11.8" cy="19" r="1"/>':'')+'</svg>';
+const chickenHead = (hen,unknown=false) => `<svg class="chicken-icon ${statusClass(hen)}" viewBox="150 101 330 340" aria-hidden="true" focusable="false">
+  <g transform="translate(630 0) scale(-1 1)" stroke="currentColor" stroke-linejoin="round">
+    <path d="M238 258 C216 240 200 212 211 181 C216 164 231 168 242 170 C236 143 247 127 265 128 C280 128 291 145 304 144 C326 143 346 120 360 122 C380 123 397 149 389 180 C380 207 365 215 341 221 C306 219 267 221 238 258 Z" fill="var(--card-background-color,#fff)" stroke-width="12"/>
+    <path d="M249 429 C260 405 274 385 278 363 C282 348 280 337 274 327 C254 312 243 291 238 272 C239 261 251 248 267 238 C297 218 335 214 369 232 C403 250 426 301 424 375" fill="none" stroke-width="14" stroke-linecap="round"/>
+    <path d="M238 272 Q225 290 209 320 Q230 307 255 308 Z" fill="var(--card-background-color,#fff)" stroke-width="9"/>
+    <path d="M264 324 C263 339 250 349 250 359 C256 366 267 361 270 351 C273 338 269 331 264 324 Z" fill="currentColor" stroke-width="8"/>
+    ${unknown?"":`<path class="chicken-smile" d="M255 310 Q283 348 316 332 Q338 323 347 294" stroke-width="8" fill="none" stroke-linecap="round"/><circle class="chicken-eye" cx="286" cy="273" r="15" fill="currentColor" stroke="none"/><circle cx="282" cy="268" r="4.5" fill="var(--card-background-color,#fff)" stroke="none"/>`}
+  </g>
+  ${unknown?`<path class="question-mark" d="M289 273 C289 251 324 250 325 271 C326 286 307 290 307 307" stroke="currentColor" stroke-width="13" stroke-linecap="round" fill="none"/><circle cx="307" cy="329" r="7.5" fill="currentColor"/>`:""}
+</svg>`;
 const cardStatus = hen => '<span class="status '+statusClass(hen)+'">'+esc(statusText(hen.status))+'</span>';
 
 class ChooksAttendance extends RegistryElement {
@@ -22,8 +29,8 @@ class ChooksAttendance extends RegistryElement {
       .summary { display:flex; flex-wrap:wrap; gap:10px; margin:16px 0; }
       .summary div { flex:1; border-radius:12px; background:var(--secondary-background-color); padding:12px;min-width:85px; }
       .summary strong { font-size:24px; display:block; }
-      .hen { display:grid; grid-template-columns:26px minmax(0,1fr) 68px;align-items:center;gap:10px;padding:12px 0;border-top:1px solid var(--divider-color); }
-      .chicken-icon { width:26px; height:26px; display:block; }
+      .hen { display:grid; grid-template-columns:29px minmax(0,1fr) 68px;align-items:center;gap:10px;padding:12px 0;border-top:1px solid var(--divider-color); }
+      .chicken-icon { width:29px; height:29px; display:block; }
       .hen strong { display:block;overflow-wrap:anywhere; }
       .details { font-size:12px;margin-top:6px;overflow-wrap:anywhere; }
       .status { font-size:12px;margin:5px 0; }
