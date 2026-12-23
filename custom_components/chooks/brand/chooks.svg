@@ -28,7 +28,6 @@
   <circle cx="294" cy="224" r="8" fill="#ffffff"/>
   <path d="M294 184 V195 M294 253 V264 M254 224 H265 M323 224 H334" stroke="#8e74dc" stroke-width="4" stroke-linecap="round"/>
   <circle cx="252" cy="177" r="5" fill="#68e6f4"/><circle cx="327" cy="275" r="5" fill="#68e6f4"/>
-  <!-- Small RFID radio-wave device motif. -->
-  <path d="M195 322 Q219 296 240 322 M204 333 Q218 317 231 333" fill="none" stroke="#7956b7" stroke-width="7" stroke-linecap="round"/>
-  <circle cx="218" cy="343" r="5.5" fill="#7956b7"/>
+  <!-- Wireless signal above the hen, not on her feathers. -->
+  <path d="M215 43 Q255 8 295 43 M230 57 Q255 35 280 57" fill="none" stroke="#68e6f4" stroke-width="8" stroke-linecap="round"/>
 </svg>
