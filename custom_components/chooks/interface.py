@@ -6,6 +6,7 @@ import time
 from uuid import uuid4
 
 import probatio
+import voluptuous as vol
 from homeassistant.components import frontend, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.lovelace.const import LOVELACE_DATA, MODE_STORAGE
@@ -73,7 +74,7 @@ async def history(hass, connection, msg):
 
 @websocket_api.require_admin
 @websocket_api.websocket_command({
-    "type": "chooks/edit", "tag": str, "name": str, "printed_tag": str,
+    "type": "chooks/edit", "tag": str, "name": str, "printed_tag": str, vol.Optional("birthday"): vol.Any(str,None),
 })
 @websocket_api.async_response
 async def edit(hass, connection, msg):
@@ -84,7 +85,8 @@ async def edit(hass, connection, msg):
     if registry is None:
         return
     try:
-        changed = await registry.edit(msg["tag"], msg["name"], msg["printed_tag"])
+        changed = await registry.edit(msg["tag"], msg["name"], msg["printed_tag"],
+                                      **({"birthday":msg["birthday"]} if "birthday" in msg else {}))
     except ValueError as exc:
         connection.send_error(msg["id"], "invalid_format", str(exc))
         return

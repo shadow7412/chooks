@@ -65,13 +65,17 @@ class InterfaceTests(IsolatedAsyncioTestCase):
         interface.edit(hass, connection, {"id": 1, "tag":TAG, "name":"Hen", "printed_tag":"12"})
         await tasks.pop()
         registry.edit.assert_awaited_once_with(TAG,"Hen","12")
+        for birthday in ("2024-02-29",None):
+            interface.edit(hass,connection,{"id":4,"tag":TAG,"name":"Hen","printed_tag":"12","birthday":birthday})
+            await tasks.pop()
+            registry.edit.assert_awaited_with(TAG,"Hen","12",birthday=birthday)
         interface.delete(hass, connection, {"id": 2,"chicken_id":1,"confirm":2})
         await tasks.pop()
         registry.delete.assert_not_awaited()
         interface.delete(hass, connection, {"id": 3,"chicken_id":1,"confirm":1})
         await tasks.pop()
         registry.delete.assert_awaited_once_with(1)
-        self.assertEqual(connection.send_result.call_count, 2)
+        self.assertEqual(connection.send_result.call_count, 4)
 
 
     async def test_emulation_requires_online_reader_and_matching_response(self):

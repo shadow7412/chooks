@@ -13,6 +13,7 @@ TAG = re.compile(r"[0-9]{3}_[0-9]{12}\Z")
 SLUG = re.compile(r"[a-zA-Z0-9_-]{1,64}\Z")
 EVENT = re.compile(r"[a-zA-Z0-9_-]{1,160}\Z")
 VISIT_GAP = 60
+UNSET = object()
 
 
 @dataclass(frozen=True)
@@ -68,7 +69,7 @@ class Store:
         with self.connection() as db:
             db.execute("PRAGMA journal_mode=DELETE")
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 5:
+            if version > 6:
                 raise RuntimeError("Unsupported Chooks database version")
             # v3 stores the lifetime identity separately from the reassignable tag.
             # Preserve SQLite history if present; no MQTT/Recorder data migration.
@@ -83,7 +84,7 @@ class Store:
             db.execute("""CREATE TABLE IF NOT EXISTS chickens (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, tag TEXT NOT NULL,
                 name TEXT NOT NULL, printed_tag TEXT NOT NULL DEFAULT '',
-                retired_at INTEGER
+                retired_at INTEGER, birthday TEXT
             )""")
             db.execute("CREATE UNIQUE INDEX IF NOT EXISTS active_tag ON chickens(tag) WHERE retired_at IS NULL")
             db.execute("""CREATE TABLE IF NOT EXISTS sightings (
@@ -102,6 +103,8 @@ class Store:
                     FROM old_sightings s JOIN chickens c ON c.tag=s.tag""")
                 db.execute("DROP TABLE old_sightings")
                 db.execute("DROP TABLE old_chickens")
+            if version < 6 and "birthday" not in {r[1] for r in db.execute("PRAGMA table_info(chickens)")}:
+                db.execute("ALTER TABLE chickens ADD COLUMN birthday TEXT")
             if version == 3:
                 db.execute("ALTER TABLE sightings ADD COLUMN source TEXT NOT NULL DEFAULT 'physical'")
             db.execute("""CREATE TABLE IF NOT EXISTS emulation_receipts (
@@ -133,7 +136,7 @@ class Store:
                        GROUP_CONCAT(DISTINCT source) source
                 FROM numbered GROUP BY chicken_id,bay,visit_no
             """)
-            db.execute("PRAGMA user_version=5")
+            db.execute("PRAGMA user_version=6")
 
     def day(self, timestamp):
         return datetime.fromtimestamp(timestamp, self.zone).date()
@@ -177,15 +180,27 @@ class Store:
         with self.connection() as db:
             return db.execute("UPDATE chickens SET name=? WHERE tag=? AND retired_at IS NULL", (name, tag)).rowcount == 1
 
-    def edit(self, tag, name, printed_tag):
+    def edit(self, tag, name, printed_tag, birthday=UNSET):
         """Update display fields without changing the immutable scanned RFID."""
         name = name.strip() or tag
         if len(name) > 64:
             raise ValueError("Name must be at most 64 characters")
+        if birthday is not UNSET and birthday not in (None, ""):
+            try:
+                parsed = date.fromisoformat(birthday)
+                if parsed.isoformat() != birthday or parsed > datetime.now(self.zone).date():
+                    raise ValueError
+            except (ValueError, TypeError):
+                raise ValueError("Birthday must be a valid date in YYYY-MM-DD format, not in the future") from None
         with self.connection() as db:
+            if birthday is UNSET:
+                return db.execute(
+                    "UPDATE chickens SET name=?, printed_tag=? WHERE tag=? AND retired_at IS NULL",
+                    (name, printed_tag.strip(), tag),
+                ).rowcount == 1
             return db.execute(
-                "UPDATE chickens SET name=?, printed_tag=? WHERE tag=? AND retired_at IS NULL",
-                (name, printed_tag.strip(), tag),
+                "UPDATE chickens SET name=?, printed_tag=?, birthday=? WHERE tag=? AND retired_at IS NULL",
+                (name, printed_tag.strip(), birthday or None, tag),
             ).rowcount == 1
 
     def history(self, tag, offset):
@@ -227,12 +242,12 @@ class Store:
     def retired(self):
         with self.connection() as db:
             return [{**dict(row), "retired_at": iso(row["retired_at"])} for row in db.execute(
-                "SELECT id,tag,name,printed_tag,retired_at FROM chickens WHERE retired_at IS NOT NULL ORDER BY retired_at DESC,id DESC")]
+                "SELECT id,tag,name,printed_tag,retired_at,birthday FROM chickens WHERE retired_at IS NOT NULL ORDER BY retired_at DESC,id DESC")]
 
     def snapshot(self, now, tag=None):
         """Derive attendance and visits from actual timestamps, including late deliveries."""
         with self.connection() as db:
-            tags = db.execute("SELECT id,tag,name,printed_tag FROM chickens WHERE retired_at IS NULL AND (? IS NULL OR tag=?) ORDER BY tag", (tag, tag)).fetchall()
+            tags = db.execute("SELECT id,tag,name,printed_tag,birthday FROM chickens WHERE retired_at IS NULL AND (? IS NULL OR tag=?) ORDER BY tag", (tag, tag)).fetchall()
             result = []
             for hen in tags:
                 key = hen["id"]
@@ -254,7 +269,7 @@ class Store:
                 bay = db.execute("SELECT bay FROM sightings WHERE chicken_id=? ORDER BY observed_at DESC,event_id DESC LIMIT 1", (key,)).fetchone()[0]
                 elapsed = max(1, (self.day(now) - self.day(first)).days + 1)
                 age = max(0, now - last)
-                result.append({"id": key, "tag": hen["tag"], "name": hen["name"], "printed_tag": hen["printed_tag"], "first_seen": iso(first),
+                result.append({"id": key, "tag": hen["tag"], "name": hen["name"], "printed_tag": hen["printed_tag"], "birthday": hen["birthday"], "first_seen": iso(first),
                                "last_seen": iso(last), "scans": visits, "last_bay": bay,
                                "days_seen": stats["days_seen"], "days_elapsed": elapsed,
                                "attendance": round(min(100, 100 * stats["days_seen"] / elapsed), 1),
@@ -273,22 +288,22 @@ class Store:
             if kind == "events":
                 query = """
                     SELECT c.name,c.printed_tag,c.tag,v.bay,v.arrived_at,
-                           v.last_detected_at,v.observation_count,c.id,c.retired_at,v.source
+                           v.last_detected_at,v.observation_count,c.id,c.retired_at,v.source,c.birthday
                     FROM visits v JOIN chickens c ON c.id=v.chicken_id
                     WHERE local_day(v.arrived_at) BETWEEN ? AND ?
                     ORDER BY v.arrived_at DESC, v.chicken_id, v.bay, v.visit_no
                 """
-                columns = ["Event", "Arrival", "Last detected", "Chicken", "RFID", "Printed tag", "Bay", "Observations", "Chicken ID", "Retired", "Source"]
+                columns = ["Event", "Arrival", "Last detected", "Chicken", "RFID", "Printed tag", "Bay", "Observations", "Chicken ID", "Retired", "Source", "Birthday"]
                 args = [start, end]
                 if offset is not None:
                     query += " LIMIT ? OFFSET ?"
                     args.extend([51, offset])
                 data = [["Visit", iso(r["arrived_at"]), iso(r["last_detected_at"]),
-                         r["name"],r["tag"],r["printed_tag"],r["bay"],r["observation_count"],r["id"],iso(r["retired_at"]) if r["retired_at"] else "", r["source"]]
+                         r["name"],r["tag"],r["printed_tag"],r["bay"],r["observation_count"],r["id"],iso(r["retired_at"]) if r["retired_at"] else "", r["source"],r["birthday"] or ""]
                         for r in db.execute(query, args)]
             else:
                 days = [(first + timedelta(days=i)).isoformat() for i in range((last-first).days+1)]
-                columns = ["Chicken", "RFID", "Printed tag", "Chicken ID", "Retired", *days, "Days seen", "Visits"]
+                columns = ["Chicken", "RFID", "Printed tag", "Chicken ID", "Retired", *days, "Days seen", "Visits", "Birthday"]
                 counts = {(r["chicken_id"], r["day"]): r["visits"] for r in db.execute("""
                     WITH daily AS (
                       SELECT chicken_id,bay,local_day(observed_at) day, observed_at,
@@ -302,10 +317,10 @@ class Store:
                     GROUP BY chicken_id,day
                 """, (start, end, VISIT_GAP))}
                 data = []
-                for hen in db.execute("SELECT id,tag,name,printed_tag,retired_at FROM chickens ORDER BY name COLLATE NOCASE,id"):
+                for hen in db.execute("SELECT id,tag,name,printed_tag,retired_at,birthday FROM chickens ORDER BY name COLLATE NOCASE,id"):
                     visits = [counts.get((hen["id"], day), 0) for day in days]
                     data.append([hen["name"],hen["tag"],hen["printed_tag"],hen["id"],iso(hen["retired_at"]) if hen["retired_at"] else "",*visits,
-                                 sum(count > 0 for count in visits), sum(visits)])
+                                 sum(count > 0 for count in visits), sum(visits), hen["birthday"] or ""])
                 if offset is not None:
                     data = data[offset:offset+51]
         if offset is None:

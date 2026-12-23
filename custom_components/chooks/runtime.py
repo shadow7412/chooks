@@ -9,7 +9,7 @@ from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.event import async_track_time_interval
 
-from .store import Scan, Store
+from .store import Scan, Store, UNSET
 
 _LOGGER = logging.getLogger(__name__)
 EVENT = "chooks_registry_updated"
@@ -87,14 +87,14 @@ class Registry:
             # A replay, including a deleted-era event, is also acknowledged.
             return {"event_id": scan.event_id}
 
-    async def edit(self, tag, name, printed_tag=None):
+    async def edit(self, tag, name, printed_tag=None, birthday=UNSET):
         async with self.lock:
             if self.closed:
                 return False
             if printed_tag is None:
                 changed = await self.db(self.store.rename, tag, name)
             else:
-                changed = await self.db(self.store.edit, tag, name, printed_tag)
+                changed = await self.db(self.store.edit, tag, name, printed_tag, birthday)
             if changed:
                 await self.project()
             return changed

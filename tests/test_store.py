@@ -45,6 +45,52 @@ class StoreTests(unittest.TestCase):
         self.assertTrue(self.store.retire(TAG, self.start + 4000))
         self.assertEqual(self.store.history(TAG, 0)["visits"], [])
 
+    def test_optional_birthday_validation_preserve_clear_and_reuse(self):
+        self.scan(0)
+        self.assertIsNone(self.snapshot()["birthday"])
+        for bad in ("2023-02-29","20230228","9999-01-01","not-a-date",42):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError,"Birthday"):
+                self.store.edit(TAG,"No change","",bad)
+        self.assertEqual(self.snapshot()["name"],TAG)
+        self.assertTrue(self.store.edit(TAG,"Hen","A1","2024-02-29"))
+        self.store.rename(TAG,"Hen renamed")
+        self.store.edit(TAG,"Hen renamed","A2")
+        self.assertEqual(self.snapshot()["birthday"],"2024-02-29")
+        self.store.edit(TAG,"Hen renamed","A2","")
+        self.assertIsNone(self.snapshot()["birthday"])
+        self.store.edit(TAG,"Hen renamed","A2","2024-02-29")
+        old_id=self.snapshot()["id"]
+        self.store.retire(TAG,self.start+1)
+        self.assertEqual(self.store.retired()[0]["birthday"],"2024-02-29")
+        self.scan(70)
+        self.assertNotEqual(self.snapshot(70)["id"],old_id)
+        self.assertIsNone(self.snapshot(70)["birthday"])
+        for kind in ("events","attendance"):
+            report=self.store.report(kind,"2026-12-22","2026-12-23",0)
+            self.assertEqual(report["columns"][-1],"Birthday")
+            self.assertEqual(sorted(row[-1] for row in report["rows"]),["","2024-02-29"])
+            self.assertIn("2024-02-29",self.store.report(kind,"2026-12-22","2026-12-23")["csv"])
+        self.store.edit(TAG,"New","",None)
+        self.assertIsNone(self.snapshot(70)["birthday"])
+
+    def test_v5_birthday_migration_preserves_observation_and_receipt(self):
+        event="r_emulated_"+"a"*32
+        self.store.record(Scan(event,TAG,"r","bay_1",self.start,"emulated"))
+        self.store.edit(TAG,"Existing","A1")
+        with self.store.connection() as db:
+            db.execute("ALTER TABLE chickens DROP COLUMN birthday")
+            db.execute("PRAGMA user_version=5")
+        self.store.initialize()
+        self.store.initialize()
+        data=self.snapshot()
+        self.assertEqual((data["name"],data["printed_tag"],data["scans"],data["birthday"]),("Existing","A1",1,None))
+        self.assertEqual(self.store.emulation_status(event),"emulated visit recorded")
+        self.store.edit(TAG,"Existing","A1","2020-01-01")
+        self.assertEqual(self.snapshot()["birthday"],"2020-01-01")
+        with self.store.connection() as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0],6)
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0],"ok")
+
     def test_v1_migration_retains_data(self):
         import sqlite3
         old_path = Path(self.temp.name) / "old.db"
@@ -81,7 +127,7 @@ class StoreTests(unittest.TestCase):
         self.assertTrue(self.store.record(fake))
         report = self.store.report("events", "2026-12-22","2026-12-23")
         self.assertIn("emulated",report["csv"])
-        self.assertEqual(self.store.report("events", "2026-12-22","2026-12-23",0)["columns"][-1],"Source")
+        self.assertEqual(self.store.report("events", "2026-12-22","2026-12-23",0)["columns"][-2],"Source")
 
     def test_v4_emulation_receipts_migrate_without_tag_metadata(self):
         event="r_emulated_"+"1"*32
@@ -209,7 +255,7 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(len(events["rows"]), 2)
         self.assertEqual(events["rows"][0][0], "Visit")
         matrix = self.store.report("attendance", "2026-12-22", "2026-12-23", 0)
-        self.assertEqual(matrix["rows"][0][5:], [1, 2, 2, 3])
+        self.assertEqual(matrix["rows"][0][5:], [1, 2, 2, 3, ""])
         exported = self.store.report("events", "2026-12-22", "2026-12-23")
         self.assertIn("'=formula", exported["csv"])
         with self.assertRaises(ValueError):

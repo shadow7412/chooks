@@ -27,6 +27,7 @@ panel._hass={async callWS(msg){
     replies.set(id,msg.record?"emulated visit recorded":"diagnostic acknowledged");
     return {event_id:id,status:"Queued"};
   }
+  if(msg.type==="chooks/edit"){panel.rows[0].birthday=msg.birthday;return;}
   if(msg.type==="chooks/emulation_status")return {status:receiptDelayed?null:replies.get(msg.event_id)};
   throw Error(msg.type);
 }};
@@ -90,6 +91,21 @@ assert.equal(panel.shadowRoot.querySelectorAll("button.save").length,1);
 assert.equal(query("#cancel").classList.contains("save"),false);
 assert.equal(query("#retire").classList.contains("save"),false);
 assert.equal(query("#delete").classList.contains("danger"),true);
+assert.equal(query("#birthday").getAttribute("type"),"date");
+assert.equal(query("#birthday").getAttribute("value"),"");
+await panel.save(panel.rows[0],"Hen","A1","2024-02-29");
+assert.equal(calls.at(-1).birthday,"2024-02-29");
+assert.equal(query("#birthday").getAttribute("value"),"2024-02-29");
+await panel.save(panel.rows[0],"Hen","A1","");
+assert.equal(calls.at(-1).birthday,null);
+assert.equal(query("#birthday").getAttribute("value"),"");
+panel.tab="reports";
+panel.reportKind="attendance";
+panel.reportData={columns:["Chicken","RFID","Printed tag","Chicken ID","Retired","2026-12-22","Days seen","Visits","Birthday"],rows:[["Hen","999_000000000001","A1",1,"",2,1,2,"2024-02-29"]],next_offset:null};
+panel.render();
+assert.equal(panel.shadowRoot.querySelectorAll("td.seen").length,1);
+assert.equal(query("td.seen").textContent,"2");
+panel.tab="flock";panel.render();
 assert.match(query("style").textContent,/\.save \{ background:var\(--primary-color\);/);
 assert.match(query("style").textContent,/color:var\(--md-sys-color-on-primary,var\(--mdc-theme-on-primary,var\(--text-primary-color,#fff\)\)\)/);
 panel.remove();

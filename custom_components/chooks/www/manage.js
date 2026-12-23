@@ -76,8 +76,9 @@ class ChooksManage extends RegistryElement {
     byId("report-export")?.addEventListener("click",()=>this.exportReport());
     this.shadowRoot.querySelectorAll("button[data-tag]").forEach(button=>button.addEventListener("click",()=>this.select(button.dataset.tag)));
     byId("retry")?.addEventListener("click",()=>this.retry());
-    byId("edit")?.addEventListener("submit",e=>{e.preventDefault();this.save(hen,byId("name").value,byId("printed").value);});
+    byId("edit")?.addEventListener("submit",e=>{e.preventDefault();this.save(hen,byId("name").value,byId("printed").value,byId("birthday").value);});
     byId("name")?.addEventListener("input",()=>this.editing=true);
+    byId("birthday")?.addEventListener("input",()=>{this.editing=true;});
     byId("printed")?.addEventListener("input",()=>this.editing=true);
     byId("cancel")?.addEventListener("click",()=>{this.editing=false;this.render();});
     byId("retire")?.addEventListener("click",()=>this.retire(hen));
@@ -110,7 +111,7 @@ class ChooksManage extends RegistryElement {
   retiredView() {
     return '<section><h2>Retired chickens</h2><p class="muted">History is kept in reports. RFID tags can be reused.</p>'+
       (!this.retiredData?'<p>Loading…</p>':!this.retiredData.length?'<p class="empty">No retired chickens.</p>':
-      this.retiredData.map(row=>'<div class="visit"><span><strong>'+esc(row.name)+'</strong><br><span class="muted">'+esc(row.printed_tag||row.tag)+' · Retired '+esc(time(row.retired_at))+'</span></span><button class="danger" data-delete-id="'+esc(row.id)+'">Delete permanently</button></div>').join(""))+'</section>';
+      this.retiredData.map(row=>'<div class="visit"><span><strong>'+esc(row.name)+'</strong><br><span class="muted">'+esc(row.printed_tag||row.tag)+' · Retired '+esc(time(row.retired_at))+(row.birthday?' · Born '+esc(row.birthday):'')+'</span></span><button class="danger" data-delete-id="'+esc(row.id)+'">Delete permanently</button></div>').join(""))+'</section>';
   }
   async permanentDelete(hen) {
     if(!hen||this.busy||!window.confirm("Permanently delete "+hen.name+" and all of its history? This cannot be undone."))return;
@@ -199,7 +200,7 @@ class ChooksManage extends RegistryElement {
     const data=this.reportData;
     return '<section><h2>Reports</h2><form id="report-form" class="report-controls"><div><label for="report-kind">View</label><select id="report-kind"><option value="events"'+(this.reportKind==="events"?' selected':'')+'>Event log</option><option value="attendance"'+(this.reportKind==="attendance"?' selected':'')+'>Daily attendance</option></select></div><div><label for="start-date">From</label><input type="date" id="start-date" required value="'+esc(this.startDate||"")+'"></div><div><label for="end-date">To</label><input type="date" id="end-date" required value="'+esc(this.endDate||"")+'"></div><button type="submit"'+(this.reportBusy?' disabled':'')+'>Apply</button><button type="button" id="report-export"'+(!data||this.reportBusy?' disabled':'')+'>Export CSV</button></form>'+
       (this.reportBusy?'<p class="muted">Loading…</p>':'')+
-      (data?'<p class="muted">'+(this.reportKind==="events"?'One row per visit. Timestamps are UTC. Retired chickens remain included.':'Visit counts per local day and bay. Retired chickens remain included.')+'</p><div class="scroll"><table><thead><tr>'+data.columns.map(c=>'<th>'+esc(c)+'</th>').join("")+'</tr></thead><tbody>'+data.rows.map(row=>'<tr>'+row.map((cell,i)=>'<td'+(this.reportKind==="attendance"&&i>=5&&i<row.length-2&&Number(cell)>0?' class="seen"':'')+'>'+esc(cell)+'</td>').join("")+'</tr>').join("")+'</tbody></table></div>'+
+      (data?'<p class="muted">'+(this.reportKind==="events"?'One row per visit. Timestamps are UTC. Retired chickens remain included.':'Visit counts per local day and bay. Retired chickens remain included.')+'</p><div class="scroll"><table><thead><tr>'+data.columns.map(c=>'<th>'+esc(c)+'</th>').join("")+'</tr></thead><tbody>'+data.rows.map(row=>'<tr>'+row.map((cell,i)=>'<td'+(this.reportKind==="attendance"&&/^\d{4}-\d{2}-\d{2}$/.test(data.columns[i])&&Number(cell)>0?' class="seen"':'')+'>'+esc(cell)+'</td>').join("")+'</tr>').join("")+'</tbody></table></div>'+
       (!data.rows.length?'<p class="empty">No records in this date range.</p>':'')+
       (data.next_offset!==null?'<button id="report-more"'+(this.reportBusy?' disabled':'')+'>Load more</button>':''):'')+'</section>';
   }
@@ -225,7 +226,7 @@ class ChooksManage extends RegistryElement {
   }
   details(hen) {
     const disabled=this.busy?' disabled':'';
-    return '<h2>'+esc(hen.name)+'</h2><div class="muted rfid">RFID · '+esc(hen.tag)+'</div><form id="edit"><label for="name">Name</label><input id="name" maxlength="64" value="'+esc(hen.name)+'"'+disabled+'><label for="printed">Printed tag</label><input id="printed" value="'+esc(hen.printed_tag||"")+'" placeholder="Optional printed identifier"'+disabled+'><div class="actions"><button type="submit" class="save"'+disabled+'>Save</button><button type="button" id="cancel"'+disabled+'>Cancel</button><button type="button" id="retire"'+disabled+'>Retire chicken</button><button type="button" class="danger" id="delete"'+disabled+'>Delete permanently</button></div></form>'+
+    return '<h2>'+esc(hen.name)+'</h2><div class="muted rfid">RFID · '+esc(hen.tag)+'</div><form id="edit"><label for="name">Name</label><input id="name" maxlength="64" value="'+esc(hen.name)+'"'+disabled+'><label for="printed">Printed tag</label><input id="printed" value="'+esc(hen.printed_tag||"")+'" placeholder="Optional printed identifier"'+disabled+'><label for="birthday">Birthday (optional)</label><input id="birthday" type="date" value="'+esc(hen.birthday||"")+'"'+disabled+'><div class="actions"><button type="submit" class="save"'+disabled+'>Save</button><button type="button" id="cancel"'+disabled+'>Cancel</button><button type="button" id="retire"'+disabled+'>Retire chicken</button><button type="button" class="danger" id="delete"'+disabled+'>Delete permanently</button></div></form>'+
       '<div class="stats"><div class="muted">Attendance '+attendance(hen)+'</div><div class="muted">Visits<strong>'+esc(hen.scans)+'</strong></div><div class="muted">Last seen<strong>'+esc(time(hen.last_seen))+'</strong></div><div class="muted">Last bay<strong>'+esc(hen.last_bay)+'</strong></div></div><h2>Visit history</h2>'+
       (this.visits.length?this.visits.map(v=>'<div class="visit"><span><strong>'+esc(time(v.arrived_at))+'</strong><br><span class="muted">Last detected: '+esc(time(v.last_detected_at))+'</span></span><span>'+esc(v.bay)+'<br><span class="muted">'+esc(v.observation_count)+' observations · '+esc(v.source||'physical')+'</span></span></div>').join(""):'<p class="empty">No visits loaded.</p>')+
       (this.nextOffset!==null?'<button id="more">Load more visits</button>':'');
@@ -242,10 +243,10 @@ class ChooksManage extends RegistryElement {
     } catch(err) { if(tag===this.selected)this.problem=err.message||"Could not load history"; }
     finally {this.historyLoading=false;this.render();if(tag!==this.selected && this.selected)this.loadHistory(0);}
   }
-  async save(hen,name,printed_tag) {
+  async save(hen,name,printed_tag,birthday) {
     if(this.busy)return;this.busy=true;this.problem="";this.editing=false;this.render();
-    try { await this.call("chooks/edit",{tag:hen.tag,name,printed_tag});this.message="Saved";await this.refresh(); }
-    catch(err) {this.problem=err.message||"Could not save";this.render();const n=this.shadowRoot.getElementById("name"),p=this.shadowRoot.getElementById("printed");if(n&&p){n.value=name;p.value=printed_tag;this.editing=true;}}
+    try { await this.call("chooks/edit",{tag:hen.tag,name,printed_tag,birthday:birthday||null});this.message="Saved";await this.refresh(); }
+    catch(err) {this.problem=err.message||"Could not save";this.render();const n=this.shadowRoot.getElementById("name"),p=this.shadowRoot.getElementById("printed"),b=this.shadowRoot.getElementById("birthday");if(n&&p&&b){n.value=name;p.value=printed_tag;b.value=birthday||"";this.editing=true;}}
     finally {this.busy=false;if(this.editing){this.shadowRoot.querySelectorAll("#edit input,#edit button").forEach(el=>el.disabled=false);}else this.render();}
   }
   async retire(hen) {
