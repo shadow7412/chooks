@@ -68,7 +68,7 @@ class Store:
         with self.connection() as db:
             db.execute("PRAGMA journal_mode=DELETE")
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 4:
+            if version > 5:
                 raise RuntimeError("Unsupported Chooks database version")
             # v3 stores the lifetime identity separately from the reassignable tag.
             # Preserve SQLite history if present; no MQTT/Recorder data migration.
@@ -104,10 +104,18 @@ class Store:
                 db.execute("DROP TABLE old_chickens")
             if version == 3:
                 db.execute("ALTER TABLE sightings ADD COLUMN source TEXT NOT NULL DEFAULT 'physical'")
-            db.execute("""CREATE TABLE IF NOT EXISTS diagnostics (
-                event_id TEXT PRIMARY KEY, tag TEXT NOT NULL, reader TEXT NOT NULL,
-                bay TEXT NOT NULL, observed_at INTEGER NOT NULL
+            db.execute("""CREATE TABLE IF NOT EXISTS emulation_receipts (
+                event_id TEXT PRIMARY KEY, status TEXT NOT NULL
             )""")
+            if version < 5:
+                # Exact-event acknowledgments survive retirement/deletion; keep
+                # no tag, name, chicken identity or observation time in receipts.
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='diagnostics'").fetchone():
+                    db.execute("""INSERT OR IGNORE INTO emulation_receipts
+                        SELECT event_id,'diagnostic acknowledged' FROM diagnostics""")
+                    db.execute("DROP TABLE diagnostics")
+                db.execute("""INSERT OR IGNORE INTO emulation_receipts
+                    SELECT event_id,'emulated visit recorded' FROM sightings WHERE source='emulated'""")
             if version < 4:
                 db.execute("DROP VIEW IF EXISTS visits")
             db.execute("""CREATE VIEW IF NOT EXISTS visits AS
@@ -125,7 +133,7 @@ class Store:
                        GROUP_CONCAT(DISTINCT source) source
                 FROM numbered GROUP BY chicken_id,bay,visit_no
             """)
-            db.execute("PRAGMA user_version=4")
+            db.execute("PRAGMA user_version=5")
 
     def day(self, timestamp):
         return datetime.fromtimestamp(timestamp, self.zone).date()
@@ -133,31 +141,34 @@ class Store:
     def record(self, scan):
         """Bind an observation to the current chicken, never a retired identity."""
         with self.connection() as db:
-            if db.execute("SELECT 1 FROM diagnostics WHERE event_id=?", (scan.event_id,)).fetchone():
+            if db.execute("SELECT 1 FROM emulation_receipts WHERE event_id=?", (scan.event_id,)).fetchone():
                 return False
             if db.execute("SELECT 1 FROM sightings WHERE event_id=?", (scan.event_id,)).fetchone():
                 return False
             if scan.source == "diagnostic":
                 # Diagnostic acknowledgment is durable but never touches flock or attendance.
-                db.execute("INSERT OR IGNORE INTO diagnostics VALUES (?,?,?,?,?)",
-                           (scan.event_id, scan.tag, scan.reader, scan.bay, scan.timestamp))
+                db.execute("INSERT INTO emulation_receipts VALUES (?,?)",
+                           (scan.event_id,"diagnostic acknowledged"))
                 return False
             cutoff = db.execute("SELECT deleted_at FROM deleted WHERE tag=?", (scan.tag,)).fetchone()
             if cutoff and scan.timestamp <= cutoff[0]:
+                if scan.source == "emulated":
+                    db.execute("INSERT INTO emulation_receipts VALUES (?,?)", (scan.event_id,
+                               "emulated scan acknowledged; observation predates retirement or deletion"))
                 return False
             current = db.execute("SELECT id FROM chickens WHERE tag=? AND retired_at IS NULL", (scan.tag,)).fetchone()
             chicken_id = current[0] if current else db.execute(
                 "INSERT INTO chickens(tag,name) VALUES (?,?)", (scan.tag,scan.tag)).lastrowid
-            return db.execute("INSERT INTO sightings(event_id,chicken_id,reader,bay,observed_at,source) VALUES (?, ?, ?, ?, ?, ?)",
-                              (scan.event_id,chicken_id,scan.reader,scan.bay,scan.timestamp,scan.source)).rowcount == 1
+            inserted = db.execute("INSERT INTO sightings(event_id,chicken_id,reader,bay,observed_at,source) VALUES (?, ?, ?, ?, ?, ?)",
+                                  (scan.event_id,chicken_id,scan.reader,scan.bay,scan.timestamp,scan.source)).rowcount == 1
+            if inserted and scan.source == "emulated":
+                db.execute("INSERT INTO emulation_receipts VALUES (?,?)", (scan.event_id,"emulated visit recorded"))
+            return inserted
 
     def emulation_status(self, event_id):
         with self.connection() as db:
-            if db.execute("SELECT 1 FROM diagnostics WHERE event_id=?", (event_id,)).fetchone():
-                return "diagnostic acknowledged"
-            if db.execute("SELECT 1 FROM sightings WHERE event_id=? AND source='emulated'", (event_id,)).fetchone():
-                return "emulated visit recorded"
-        return None
+            receipt = db.execute("SELECT status FROM emulation_receipts WHERE event_id=?", (event_id,)).fetchone()
+            return receipt[0] if receipt else None
 
     def rename(self, tag, name):
         name = name.strip() or tag

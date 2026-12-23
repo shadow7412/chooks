@@ -141,7 +141,7 @@ class ChooksManage extends RegistryElement {
           const actual=await this.call("chooks/emulation_status",{event_id:result.event_id});
           if(actual.status){result.status=actual.status;result.complete=true;}
           else if(!row.online)result.status="Reader offline; acknowledgment unverified";
-          else if(Number(row.diagnostics.pending)===0)result.status="Reader queue empty; awaiting durable result or verify failure";
+          else if(Number(row.diagnostics.pending)===0)result.status="Reader queue empty; waiting for matching receipt";
         }
       }
     }
@@ -172,7 +172,8 @@ class ChooksManage extends RegistryElement {
       '<label>RFID tag<input name="tag" required pattern="[0-9]{3}_[0-9]{12}" placeholder="999_000000000001" value="'+esc(draft.tag||"")+'"'+disabled+'></label>'+
       '<label><input name="record" type="checkbox" style="width:auto"'+(draft.record?' checked':'')+disabled+'> Record as visit (changes real attendance)</label>'+
       '<button type="submit"'+disabled+'>Emulate scan</button></form>'+
-      (latest?'<p role="status">'+esc(latest.status)+'</p>':'');
+      (latest?'<p role="status">'+esc(latest.status)+'</p>':'')+
+      (latest?.event_id&&!latest.complete?'<small class="muted rfid">Request ID: '+esc(latest.event_id)+'</small>':'');
   }
   firmwareView(r) {
     const fw=r.firmware;

@@ -29,12 +29,16 @@ class InterfaceTests(IsolatedAsyncioTestCase):
                                http=SimpleNamespace(async_register_static_paths=AsyncMock()),
                                async_add_executor_job=asyncio.to_thread)
         with patch.object(interface.websocket_api, "async_register_command") as register, \
-             patch.object(interface.panel_custom, "async_register_panel", new_callable=AsyncMock) as panel, \
+             patch.object(interface.frontend, "async_register_built_in_panel") as panel, \
              patch.object(interface.frontend, "async_remove_panel") as remove_panel:
             await interface.async_setup_interface(hass)
             self.assertEqual(register.call_count, 13)
             self.assertEqual(len(rows), 1)
             self.assertTrue(panel.call_args.kwargs["require_admin"])
+            self.assertFalse(panel.call_args.kwargs["show_in_sidebar"])
+            self.assertEqual(panel.call_args.kwargs["sidebar_icon"],"mdi:egg")
+            self.assertEqual(panel.call_args.kwargs["frontend_url_path"],"chooks")
+            self.assertTrue(panel.call_args.kwargs["config"]["_panel_custom"]["module_url"].startswith(interface.PANEL+"?v="))
             self.assertTrue(rows[0]["url"].startswith(interface.CARD+"?v="))
             await interface.async_remove_interface(hass)
             self.assertEqual(rows, [])

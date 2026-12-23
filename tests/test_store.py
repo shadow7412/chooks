@@ -72,7 +72,7 @@ class StoreTests(unittest.TestCase):
         with self.store.connection() as db:
             db.execute("DROP VIEW visits")
             db.execute("ALTER TABLE sightings DROP COLUMN source")
-            db.execute("DROP TABLE diagnostics")
+            db.execute("DROP TABLE emulation_receipts")
             db.execute("PRAGMA user_version=3")
         self.store.initialize()
         self.assertEqual(self.snapshot()["scans"],1)
@@ -82,6 +82,38 @@ class StoreTests(unittest.TestCase):
         report = self.store.report("events", "2026-12-22","2026-12-23")
         self.assertIn("emulated",report["csv"])
         self.assertEqual(self.store.report("events", "2026-12-22","2026-12-23",0)["columns"][-1],"Source")
+
+    def test_v4_emulation_receipts_migrate_without_tag_metadata(self):
+        event="r_emulated_"+"1"*32
+        diagnostic="r_emulated_"+"2"*32
+        self.store.record(Scan(event,TAG,"r","bay_1",self.start,"emulated"))
+        with self.store.connection() as db:
+            db.execute("DROP TABLE emulation_receipts")
+            db.execute("""CREATE TABLE diagnostics (
+                event_id TEXT PRIMARY KEY, tag TEXT NOT NULL, reader TEXT NOT NULL,
+                bay TEXT NOT NULL, observed_at INTEGER NOT NULL)""")
+            db.execute("INSERT INTO diagnostics VALUES(?,?,?,?,?)",(diagnostic,TAG,"r","bay_1",self.start))
+            db.execute("PRAGMA user_version=4")
+        self.store.initialize()
+        self.assertEqual(self.store.emulation_status(event),"emulated visit recorded")
+        self.assertEqual(self.store.emulation_status(diagnostic),"diagnostic acknowledged")
+        with self.store.connection() as db:
+            self.assertEqual([row[1] for row in db.execute("PRAGMA table_info(emulation_receipts)")],["event_id","status"])
+            self.assertIsNone(db.execute("SELECT name FROM sqlite_master WHERE name='diagnostics'").fetchone())
+        self.assertEqual(self.snapshot()["scans"],1)
+
+    def test_emulation_receipt_survives_retirement_delete_and_replay(self):
+        event="r_emulated_"+"3"*32
+        self.assertTrue(self.store.record(Scan(event,TAG,"r","bay_1",self.start,"emulated")))
+        chicken=self.snapshot()["id"]
+        self.store.delete(chicken,self.start+1)
+        self.assertEqual(self.store.snapshot(self.start+2),[])
+        self.assertEqual(self.store.emulation_status(event),"emulated visit recorded")
+        self.assertFalse(self.store.record(Scan(event,TAG,"r","bay_1",self.start+10,"emulated")))
+        ignored="r_emulated_"+"4"*32
+        self.assertFalse(self.store.record(Scan(ignored,TAG,"r","bay_1",self.start,"emulated")))
+        self.assertEqual(self.store.emulation_status(ignored),"emulated scan acknowledged; observation predates retirement or deletion")
+        self.assertEqual(self.store.snapshot(self.start+20),[])
 
     def test_deduplicated_visits_and_midnight(self):
         self.assertTrue(self.scan(0))

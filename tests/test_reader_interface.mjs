@@ -7,8 +7,9 @@ for(const key of ["HTMLElement","customElements","document","window"])globalThis
 let confirm=true;
 window.confirm=()=>confirm;
 await import("../custom_components/chooks/www/manage.js");
+await import("../custom_components/chooks/www/attendance.js");
 const calls=[];
-let auto=false, status="idle", online=true, registered=0;
+let auto=false, status="idle", online=true, registered=0, receiptDelayed=false;
 const firmware=()=>({target:"0.2.0b4",current:"0.2.0b3",status,message:status,eligible:status==="idle"&&online});
 const replies=new Map();
 const panel=document.createElement("chooks-manage");
@@ -26,7 +27,7 @@ panel._hass={async callWS(msg){
     replies.set(id,msg.record?"emulated visit recorded":"diagnostic acknowledged");
     return {event_id:id,status:"Queued"};
   }
-  if(msg.type==="chooks/emulation_status")return {status:replies.get(msg.event_id)};
+  if(msg.type==="chooks/emulation_status")return {status:receiptDelayed?null:replies.get(msg.event_id)};
   throw Error(msg.type);
 }};
 panel.rows=[];
@@ -50,8 +51,14 @@ confirm=false;
 await panel.emulate("bay1","999_000000000005",true);
 assert.equal(registered,0);
 confirm=true;
+receiptDelayed=true;
 await panel.emulate("bay1","999_000000000005",true);
+assert.match(panel.shadowRoot.innerHTML,/waiting for matching receipt/);
+assert.match(panel.shadowRoot.innerHTML,/Request ID: fake1/);
+receiptDelayed=false;
+await panel.loadReaders();
 assert.match(panel.shadowRoot.innerHTML,/emulated visit recorded/);
+assert.doesNotMatch(panel.shadowRoot.innerHTML,/Request ID: fake1/);
 assert.equal(registered,1);
 confirm=false;
 await panel.readerPolicy(true);
@@ -71,4 +78,33 @@ await panel.loadReaders();
 assert.equal(query("form[data-emulate] button").disabled,true);
 clearTimeout(panel.readerTimer);
 panel.remove();
-console.log("Reader controls, draft preservation, diagnostic/record choice, update status and offline emulation pass");
+const card=document.createElement("chooks-attendance");
+card._hass={user:{is_admin:true}};
+card.setConfig({});
+card.rows=["green","yellow","red"].map((status,i)=>({name:"Hen "+i,status,attendance:90,last_seen:null,last_bay:"Bay 1"}));
+card.render();
+const icons=[...card.shadowRoot.querySelectorAll(".chicken-icon")];
+assert.equal(icons.length,3);
+assert.equal(icons.every(icon=>icon.getAttribute("aria-hidden")==="true"),true);
+for(const status of ["green","yellow","red"]){
+  assert.equal(card.shadowRoot.querySelectorAll(".chicken-icon."+status).length,1);
+  assert.equal(card.shadowRoot.querySelectorAll(".status."+status).length,1);
+}
+assert.match(card.shadowRoot.innerHTML,/Seen today/);
+assert.match(card.shadowRoot.innerHTML,/No visit for 24h/);
+assert.match(card.shadowRoot.innerHTML,/No visit for 7 days/);
+assert.equal(card.shadowRoot.querySelectorAll(".status span").length,0);
+assert.equal(card.shadowRoot.querySelector("a.manage").getAttribute("href"),"/chooks");
+card._hass={user:{is_admin:false}};
+card.render();
+assert.equal(card.shadowRoot.querySelector("a.manage"),null);
+
+// Clean install: no invented chickens, attendance percentages, or statuses.
+card._hass={user:{is_admin:true}};
+card.rows=[];
+card.render();
+assert.deepEqual([...card.shadowRoot.querySelectorAll(".summary strong")].map(el=>el.textContent),["0","0","0"]);
+assert.equal(card.shadowRoot.querySelectorAll(".hen,.chicken-icon,[role=meter]").length,0);
+assert.match(card.shadowRoot.innerHTML,/No chickens registered. Scan a tag to get started./);
+assert.equal(card.shadowRoot.querySelector("a.manage").getAttribute("href"),"/chooks");
+console.log("Reader controls, delayed ACK, chicken icons, hidden Manage link and empty attendance state pass");

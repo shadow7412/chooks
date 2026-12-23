@@ -6,7 +6,7 @@ import time
 from uuid import uuid4
 
 import probatio
-from homeassistant.components import frontend, panel_custom, websocket_api
+from homeassistant.components import frontend, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.lovelace.const import LOVELACE_DATA, MODE_STORAGE
 from homeassistant.core import callback
@@ -277,10 +277,16 @@ async def async_setup_interface(hass):
     revision = await hass.async_add_executor_job(version)
     card_url = f"{CARD}?v={revision}"
     panel_url = f"{PANEL}?v={revision}"
-    await panel_custom.async_register_panel(
-        hass, frontend_url_path=PANEL_PATH, webcomponent_name="chooks-manage",
-        sidebar_title="Chooks", sidebar_icon="mdi:food-drumstick",
-        module_url=panel_url, require_admin=True,
+    # panel_custom.async_register_panel exposes sidebar title/icon, not the
+    # explicit visibility flag. Use the frontend's supported registration
+    # function with the same custom-panel configuration.
+    frontend.async_register_built_in_panel(
+        hass, component_name="custom", frontend_url_path=PANEL_PATH,
+        sidebar_title="Chooks", sidebar_icon="mdi:egg",
+        config={"_panel_custom": {"name": "chooks-manage", "embed_iframe": False,
+                                 "trust_external": False, "handle_safe_area": False,
+                                 "module_url": panel_url}},
+        require_admin=True, show_in_sidebar=False,
     )
     lovelace = hass.data.get(LOVELACE_DATA)
     if lovelace and lovelace.resource_mode == MODE_STORAGE:
