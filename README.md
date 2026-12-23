@@ -2,6 +2,14 @@
 
 RFID chicken attendance monitoring for Home Assistant. A small HA custom integration owns the data; an ESPHome reader is replaceable hardware. No additional server/database add-on beyond the existing MQTT broker is required.
 
+## Install (Home Assistant OS)
+
+1. Install/start the Mosquitto broker add-on and configure the Home Assistant MQTT integration.
+2. In **Settings → Marketplace → Add from link**, enter `https://github.com/shadow7412/chooks`, select Integration if prompted, then install Chooks. Connect GitHub in Marketplace if prompted. Alternatively, copy `custom_components/chooks/` into the HA configuration directory so `manifest.json` is at `/config/custom_components/chooks/manifest.json` and restart HA. Then **Settings → Devices & services → Add integration → Chooks**.
+3. In ESPHome Device Builder, create one configuration per reader using the Git-backed example below. Alternatively, copy `firmware/chooks.yaml` and `firmware/packages/chooks.yaml` locally, preserving the directory structure. Preserve existing Wi-Fi and API/OTA credentials.
+4. Flash the reader; add its ESPHome device for diagnostics if not already registered. Scan a tag. It should automatically appear in the Chooks MQTT device.
+5. On 0.1.0 stable, optionally paste `firmware/dashboard.yaml` into a Markdown dashboard card. On 0.2 beta, use the bundled Chooks attendance card below.
+
 ### Dashboard and management (0.2 beta)
 
 After installing and setting up Chooks, add **Chooks attendance** from the dashboard card picker (or use `type: custom:chooks-attendance`). It shows attendance, last seen, last bay and overdue states, with one **Manage** link for administrators. The Chooks sidebar panel manages names, optional editable printed identifiers and visit history, with a confirmation before deleting a chicken.
@@ -9,15 +17,6 @@ After installing and setting up Chooks, add **Chooks attendance** from the dashb
 The printed identifier is stored separately from the immutable scanned RFID. No external lookup is performed in this version. The panel uses Home Assistant's authenticated WebSocket connection; edits, history and deletion require administrator privileges. Old MQTT commands remain compatible; new per-device name/delete controls are disabled by default so administration lives in the panel. If you use YAML-mode Lovelace resources, add `url: /chooks/frontend/attendance.js` with `type: module` to your configured resources list; the integration registers storage-mode resources automatically.
 
 The beta upgrades a v1 Chooks SQLite database in place, keeping existing observations and aliases. Back up the Home Assistant configuration before installing it; if reverting to 0.1.0, restore the pre-beta Chooks database (0.1.0 cannot open the newer schema). The ESPHome scanner protocol is unchanged.
-
-
-## Install (Home Assistant OS)
-
-1. Install/start the Mosquitto broker add-on and configure the Home Assistant MQTT integration.
-2. In **Settings → Marketplace → Add from link**, enter `https://github.com/shadow7412/chooks`, select Integration if prompted, then install Chooks. Connect GitHub in Marketplace if prompted. Alternatively, copy `custom_components/chooks/` into the HA configuration directory so `manifest.json` is at `/config/custom_components/chooks/manifest.json` and restart HA. Then **Settings → Devices & services → Add integration → Chooks**.
-3. In ESPHome Device Builder, create one configuration per reader using the Git-backed example below. Alternatively, copy `firmware/chooks.yaml` and `firmware/packages/chooks.yaml` locally, preserving the directory structure. Preserve existing Wi-Fi and API/OTA credentials.
-4. Flash the reader; add its ESPHome device for diagnostics if not already registered. Scan a tag. It should automatically appear in the Chooks MQTT device.
-5. Optional: paste `firmware/dashboard.yaml` into a Markdown dashboard card's YAML editor.
 
 ### Git-backed reader setup (recommended)
 
@@ -40,7 +39,7 @@ substitutions:
 packages:
   scanner:
     url: https://github.com/shadow7412/chooks.git
-    ref: main
+    ref: v0.1.0  # stable firmware; select a tested release tag
     refresh: 1min
     files: [firmware/packages/chooks.yaml]
 ```
@@ -51,7 +50,7 @@ For a private GitLab fork, replace the package URL and add `username: !secret ch
 
 **Upgrading an existing reader to bay-number configuration:** before the next package build, replace the old `reader_id` and `bay_id` substitutions with a unique integer `bay_number` (for example, `1` for `bay_1`). Leave the existing `use_address` and local secrets unchanged for the first OTA update. The reader's hostname becomes `chooks-bay-1` and its MQTT identity becomes `chooks_bay_1`; its bay label remains `bay_1`, so no chicken-history migration is required. Once the updated reader is reachable under its new hostname, you may remove the explicit `use_address` if mDNS works.
 
-**Future updates:** wait for the source project to publish validated firmware changes to the public mirror's `main`, allow the Git refresh interval (one minute here) to elapse, then select **Update** or **Install → On the network** in Device Builder. The builder fetches the package on validation/build when its cached copy is due for a refresh; no local firmware YAML copying is needed. Selecting multiple readers allows updating them together, with independently compiled firmware and OTA targets. A Git push alone does not flash devices. For immediate Git refresh on every validation/build, set `refresh: 0s` (more Git fetches). See [ESPHome packages](https://esphome.io/components/packages/) and [GitLab deploy tokens](https://docs.gitlab.com/user/project/deploy_tokens/).
+**Future updates:** when a new stable firmware release is available, change the package ref to its tested version tag, allow the Git refresh interval (one minute here) to elapse, then select **Update** or **Install → On the network** in Device Builder. The builder fetches the package on validation/build when its cached copy is due for a refresh; no local firmware YAML copying is needed. Selecting multiple readers allows updating them together, with independently compiled firmware and OTA targets. Stable installations should stay on release tags: `main` can contain beta work and a Git push alone does not flash devices. For a deliberate development track, `ref: main` follows the mirror after its refresh interval. For immediate Git refresh on every validation/build, set `refresh: 0s` (more Git fetches). See [ESPHome packages](https://esphome.io/components/packages/) and [GitLab deploy tokens](https://docs.gitlab.com/user/project/deploy_tokens/).
 
 **Replacing the prototype:** this is a clean-start design, no retained-registry or Recorder history migration. Use the original prototype's per-chicken Delete buttons to remove its test entities before replacing that firmware. Turn off the old controller before starting this integration; do not run both registry writers (old discovery topics and IDs are deliberately preserved). Never clear unrelated MQTT topics or retained messages. Existing HA user-customized entity names may override automatic labels. Both scanners and the integration use the default MQTT discovery prefix `homeassistant`.
 
@@ -91,10 +90,10 @@ packages:
 ## Data and behaviour
 
 - One SQLite database `/config/chooks/chooks.db` is the source of truth. MQTT retained discovery and states are a projection, not authoritative history. Replacing an ESP32 does not erase data. 
-- Each tag is the immutable identifier. A new tag automatically gets its RFID as its alias; edit the alias using its MQTT text entity. Discovery is republished immediately on rename with unchanged unique IDs and discovery topics. Existing entities retain their IDs and HA history.
+- Each tag is the immutable identifier. A new tag automatically gets its RFID as its alias; edit the alias in the management panel (or legacy MQTT text entity when enabled). Discovery is republished immediately on rename with unchanged unique IDs and discovery topics. Existing entities retain their IDs and HA history.
 - Recorded observations have a stable event ID, UTC timestamp, RFID, reader ID, bay. SQLite rejects duplicate event IDs. By default, each reader samples at most once per tag per 5 seconds; visits are sequences of detections for the same tag and bay separated by less than 60 seconds. Late buffered observations are sorted by timestamp and can combine two previously separate visits. `scans` is the visit count, not RF packet count.
 - Attendance = distinct local calendar dates with at least one stored observation / calendar days from first detection through today inclusive. Uses HA's time zone (e.g. Australia/Melbourne), including detections crossing midnight. The status and attendance refresh every minute, even without detections: green <24 hours, yellow 24 hours to <7 days, red ≥7 days. An unknown/unavailable timestamp is shown grey on the supplied card.
-- Each chicken has editable name, visits, first/last seen, last bay, days attended, days registered, attendance, status and Delete. Shared aggregate sensors show registered chickens and total visits. The Delete button deletes that chicken and its SQLite observation history; old queued sightings from before deletion cannot re-register it. A new detection after deletion registers it from scratch. Existing HA Recorder history is not deliberately purged by Chooks.
+- Each chicken has visits, first/last seen, last bay, days attended, days registered, attendance and status; the management panel edits the name/printed tag and deletes records. Legacy MQTT name/delete controls are optional. Shared aggregate sensors show registered chickens and total visits. The Delete button deletes that chicken and its SQLite observation history; old queued sightings from before deletion cannot re-register it. A new detection after deletion registers it from scratch. Existing HA Recorder history is not deliberately purged by Chooks.
 - The `visits` SQL view groups observations into arrival/last-detected timestamps by tag and bay. It is not a reliable dwell duration if the tag leaves RF range intermittently. Raw sampled observations are preserved for future analytics.
 
 ## Protocol
