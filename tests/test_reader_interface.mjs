@@ -9,13 +9,17 @@ window.confirm=()=>confirm;
 await import("../custom_components/chooks/www/manage.js");
 const calls=[];
 let auto=false, status="idle", online=true, registered=0;
-const firmware=()=>({target:"0.2.0b4",current:"0.2.0b3",auto,status,message:status,eligible:status==="idle"&&online});
+const firmware=()=>({target:"0.2.0b4",current:"0.2.0b3",status,message:status,eligible:status==="idle"&&online});
 const replies=new Map();
 const panel=document.createElement("chooks-manage");
 panel._hass={async callWS(msg){
   calls.push(msg);
-  if(msg.type==="chooks/readers")return [{id:"bay1",bay:1,name:"Chooks Bay 1",online,allow_actions:true,diagnostics:{pending:0},actions:{emulate:"esphome.fixture"},firmware:firmware()}];
-  if(msg.type==="chooks/reader_update"){if(Object.hasOwn(msg,"auto"))auto=msg.auto;if(msg.update)status="compiling";return;}
+  if(msg.type==="chooks/readers")return {automatic_updates:auto,readers:[
+    {id:"bay1",bay:1,name:"Chooks Bay 1",online,allow_actions:true,diagnostics:{pending:0},actions:{emulate:"esphome.fixture"},firmware:firmware()},
+    {id:"bay2",bay:2,name:"Chooks Bay 2",online:false,allow_actions:true,diagnostics:{pending:0},actions:{},firmware:{...firmware(),eligible:false}}
+  ]};
+  if(msg.type==="chooks/reader_policy"){auto=msg.automatic_updates;return;}
+  if(msg.type==="chooks/reader_update"){if(msg.update)status="compiling";return;}
   if(msg.type==="chooks/emulate"){
     const id="fake"+replies.size;
     if(msg.record)registered++;
@@ -32,7 +36,8 @@ await panel.loadReaders();
 const query=selector=>panel.shadowRoot.querySelector(selector);
 assert.ok(panel.shadowRoot.textContent===null || panel.shadowRoot.innerHTML.includes("Chooks Bay 1"));
 assert.ok(query("[data-update-reader]"));
-assert.ok(query("[data-auto]"));
+assert.equal(panel.shadowRoot.querySelectorAll("#automatic-updates").length,1);
+assert.equal(panel.shadowRoot.querySelectorAll("[data-auto]").length,0);
 assert.equal(query("[name=record]").checked??false,false);
 query("[name=tag]").value="999_000000000005";
 query("[name=tag]").dispatchEvent(new window.Event("input"));
@@ -48,8 +53,16 @@ confirm=true;
 await panel.emulate("bay1","999_000000000005",true);
 assert.match(panel.shadowRoot.innerHTML,/emulated visit recorded/);
 assert.equal(registered,1);
-await panel.readerUpdate("bay1",{auto:true});
+confirm=false;
+await panel.readerPolicy(true);
+assert.equal(auto,false);
+confirm=true;
+await panel.readerPolicy(true);
 assert.equal(auto,true);
+assert.equal(calls.filter(c=>c.type==="chooks/reader_policy").length,1);
+assert.equal(Object.hasOwn(calls.find(c=>c.type==="chooks/reader_policy"),"reader_id"),false);
+await panel.readerPolicy(false);
+assert.equal(auto,false);
 await panel.readerUpdate("bay1",{update:true});
 assert.equal(status,"compiling");
 assert.equal(query("[data-update-reader]"),null);

@@ -34,7 +34,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: shadow7412.chooks
-    version: 0.2.0b3
+    version: 0.2.0b4
   includes:
     - <deque>
     - <tuple>

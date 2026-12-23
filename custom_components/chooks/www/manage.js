@@ -1,6 +1,6 @@
 import { RegistryElement, style, esc, attendance, badge, time } from "./shared.js";
 class ChooksManage extends RegistryElement {
-  constructor() { super(); this.selected = null; this.editing = false; this.visits = []; this.nextOffset = null; this.message = ""; this.problem = ""; this.busy = false; this.tab = "flock"; this.reportKind = "events"; this.reportData = null; this.readerData = null; this.reportBusy = false; this.readerDraft = {}; this.readerResults = {}; }
+  constructor() { super(); this.selected = null; this.editing = false; this.visits = []; this.nextOffset = null; this.message = ""; this.problem = ""; this.busy = false; this.tab = "flock"; this.reportKind = "events"; this.reportData = null; this.readerData = null; this.automaticUpdates = false; this.reportBusy = false; this.readerDraft = {}; this.readerResults = {}; }
   render() {
     if (this.editing && this.shadowRoot.getElementById("edit")) return;
     const rows = this.rows || [];
@@ -50,7 +50,7 @@ class ChooksManage extends RegistryElement {
     const byId = id=>this.shadowRoot.getElementById(id);
     this.shadowRoot.querySelectorAll("button[data-tab]").forEach(button=>button.addEventListener("click",()=>this.selectTab(button.dataset.tab)));
     byId("reader-refresh")?.addEventListener("click",()=>this.loadReaders());
-    this.shadowRoot.querySelectorAll("input[data-auto]").forEach(input=>input.addEventListener("change",()=>this.readerUpdate(input.dataset.auto,{auto:input.checked})));
+    byId("automatic-updates")?.addEventListener("change",event=>this.readerPolicy(event.target.checked));
     this.shadowRoot.querySelectorAll("button[data-update-reader]").forEach(button=>button.addEventListener("click",()=>{
       if(window.confirm("Update this reader to the matching Chooks release? It will reboot."))this.readerUpdate(button.dataset.updateReader,{update:true});
     }));
@@ -120,13 +120,21 @@ class ChooksManage extends RegistryElement {
     }catch(err){this.problem=err.message||"Could not delete chicken";}
     finally{this.busy=false;this.render();}
   }
+  async readerPolicy(enabled) {
+    if(enabled&&!window.confirm("Automatically compile and update all current and future Chooks readers to the installed integration release when safe?")) {
+      this.render();return;
+    }
+    try { await this.call("chooks/reader_policy",{automatic_updates:enabled}); await this.loadReaders(); }
+    catch(err){this.problem=err.message||"Could not save automatic update policy";this.render();}
+  }
   async readerUpdate(id, params) {
     try { await this.call("chooks/reader_update",{reader_id:id,...params}); await this.loadReaders(); }
     catch(err){this.problem=err.message||"Could not schedule reader update";this.render();}
   }
   async loadReaders() {
     try {
-      this.readerData=await this.call("chooks/readers");
+      const state=await this.call("chooks/readers");
+      this.readerData=state.readers;this.automaticUpdates=state.automatic_updates;
       for(const row of this.readerData){
         const result=this.readerResults[row.id];
         if(result?.event_id&&!result.complete){
@@ -171,12 +179,14 @@ class ChooksManage extends RegistryElement {
     if(!fw)return "";
     const active=["preparing","submitting_compile","compiling","ready","submitting_upload","uploading","verifying","uncertain"].includes(fw.status);
     const canUpdate=fw.eligible&&!active;
-    return '<div class="stats"><div>Chooks firmware<strong>'+esc(fw.current||"Unknown")+'</strong></div><div>Matching release<strong>'+esc(fw.target)+'</strong></div></div><p role="status" class="muted">'+esc(fw.message||fw.status)+'</p><div class="actions"><label><input type="checkbox" style="width:auto" data-auto="'+esc(r.id)+'"'+(fw.auto?' checked':'')+(fw.current?'':' disabled')+'> Automatically match release</label>'+
+    return '<div class="stats"><div>Chooks firmware<strong>'+esc(fw.current||"Unknown")+'</strong></div><div>Matching release<strong>'+esc(fw.target)+'</strong></div></div><p role="status" class="muted">'+esc(fw.message||fw.status)+'</p><div class="actions">'+
       (canUpdate?'<button data-update-reader="'+esc(r.id)+'">Update to matching release</button>':'')+(active?'<button data-recover-reader="'+esc(r.id)+'">Resolve or abandon update</button>':'')+'</div>';
   }
   readerView() {
     const row=this.readerData;
     return '<section><header><h2>ESPHome readers</h2><button id="reader-refresh">Refresh</button></header>'+
+      '<label><input type="checkbox" style="width:auto" id="automatic-updates"'+(this.automaticUpdates?' checked':'')+(row===null?' disabled':'')+'> Automatically update all Chooks readers</label>'+
+      '<p class="muted">Applies to current and future identified Chooks readers only. Each updates separately after its queue is empty; other ESPHome devices are untouched.</p>'+
       (row===null?'<p>Loading…</p>':!row.length?'<p class="empty">Add a Chooks reader through the ESPHome integration.</p>':row.map(r=>'<div class="reader"><h2>'+esc(r.name)+' · Bay '+esc(r.bay)+'</h2><span class="'+(r.online?'green':'red')+'">'+(r.online?'Online':'Offline')+'</span> · '+(r.allow_actions?'Actions enabled':'Enable HA actions in ESPHome settings')+
       '<div class="stats"><div>Wi-Fi<strong>'+esc(r.diagnostics.signal??"Unknown")+' dBm</strong></div><div>Pending scans<strong>'+esc(r.diagnostics.pending??"Unknown")+'</strong></div><div>Antenna frequency<strong>'+esc(r.diagnostics.frequency??"Unknown")+' kHz</strong></div><div>Uptime<strong>'+esc(r.diagnostics.uptime??"Unknown")+' s</strong></div></div><div class="actions"><a class="button" href="/config/devices/device/'+encodeURIComponent(r.id)+'">Manage device</a>'+
       (r.actions.measure&&r.online?'<button data-measure="'+esc(r.actions.measure)+'">Measure antenna</button>':'')+'</div>'+this.firmwareView(r)+this.emulateView(r)+'</div>').join(""))+'</section>';

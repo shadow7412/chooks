@@ -169,12 +169,13 @@ async def report(hass, connection, msg):
 def readers(hass, connection, msg):
     registry = registry_or_error(hass, connection, msg)
     if registry is not None:
-        connection.send_result(msg["id"], registry.reader_manager.rows())
+        connection.send_result(msg["id"], {"automatic_updates":registry.reader_manager.automatic_updates,
+            "readers":registry.reader_manager.rows()})
 
 
 @websocket_api.require_admin
 @websocket_api.websocket_command({"type": "chooks/reader_update", "reader_id": str,
-    probatio.Optional("auto"): bool, probatio.Optional("update", default=False): bool,
+    probatio.Optional("update", default=False): bool,
     probatio.Optional("recover", default=False): bool})
 @websocket_api.async_response
 async def reader_update(hass, connection, msg):
@@ -182,13 +183,28 @@ async def reader_update(hass, connection, msg):
     if registry is None:
         return
     try:
-        await registry.reader_manager.configure(msg["reader_id"], msg.get("auto"), msg["update"], msg["recover"])
+        await registry.reader_manager.configure(msg["reader_id"], msg["update"], msg["recover"])
     except UpdateError as exc:
         connection.send_error(msg["id"], "update_blocked", str(exc))
         return
     connection.send_result(msg["id"])
 
 
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({"type": "chooks/reader_policy", "automatic_updates": bool})
+@websocket_api.async_response
+async def reader_policy(hass, connection, msg):
+    registry = registry_or_error(hass, connection, msg)
+    if registry is None:
+        return
+    try:
+        await registry.reader_manager.configure_policy(msg["automatic_updates"])
+    except Exception:
+        connection.send_error(msg["id"], "policy_not_saved", "Automatic update setting could not be saved")
+        return
+    connection.send_result(msg["id"])
 
 
 @websocket_api.require_admin
@@ -248,7 +264,7 @@ async def async_setup_interface(hass):
             StaticPathConfig(PANEL, str(directory / "manage.js"), False),
             StaticPathConfig("/chooks/frontend/shared.js", str(directory / "shared.js"), False),
         ])
-        for command in (snapshot, subscribe, history, edit, retire, delete, retired, report, readers, reader_update, emulate, emulation_status):
+        for command in (snapshot, subscribe, history, edit, retire, delete, retired, report, readers, reader_update, reader_policy, emulate, emulation_status):
             websocket_api.async_register_command(hass, command)
         hass.data[REGISTERED] = True
 

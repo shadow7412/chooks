@@ -32,7 +32,7 @@ class InterfaceTests(IsolatedAsyncioTestCase):
              patch.object(interface.panel_custom, "async_register_panel", new_callable=AsyncMock) as panel, \
              patch.object(interface.frontend, "async_remove_panel") as remove_panel:
             await interface.async_setup_interface(hass)
-            self.assertEqual(register.call_count, 12)
+            self.assertEqual(register.call_count, 13)
             self.assertEqual(len(rows), 1)
             self.assertTrue(panel.call_args.kwargs["require_admin"])
             self.assertTrue(rows[0]["url"].startswith(interface.CARD+"?v="))
@@ -41,11 +41,11 @@ class InterfaceTests(IsolatedAsyncioTestCase):
             remove_panel.assert_called_once_with(hass, interface.PANEL_PATH)
             await interface.async_setup_interface(hass)
             self.assertEqual(hass.http.async_register_static_paths.await_count, 1)
-            self.assertEqual(register.call_count, 12)
+            self.assertEqual(register.call_count, 13)
 
     async def test_admin_commands_reject_regular_user(self):
         connection = Mock(user=SimpleNamespace(is_admin=False))
-        for command in (interface.edit, interface.delete, interface.retire, interface.retired, interface.history, interface.report, interface.readers, interface.reader_update, interface.emulate, interface.emulation_status):
+        for command in (interface.edit, interface.delete, interface.retire, interface.retired, interface.history, interface.report, interface.readers, interface.reader_update, interface.reader_policy, interface.emulate, interface.emulation_status):
             with self.subTest(command=command.__name__), self.assertRaises(Unauthorized):
                 command(Mock(), connection, {"id": 1, "tag": TAG, "confirm": TAG})
         connection.send_result.assert_not_called()
@@ -93,3 +93,18 @@ class InterfaceTests(IsolatedAsyncioTestCase):
             await tasks.pop()
             connection.send_error.assert_called_once()
             self.assertEqual(hass.services.async_call.await_count,1)
+
+
+    async def test_global_policy_admin_command_has_no_reader_id(self):
+        tasks=[]
+        def schedule(coro,*_args,**_kwargs):
+            tasks.append(asyncio.create_task(coro))
+        reader_manager=SimpleNamespace(configure_policy=AsyncMock(),automatic_updates=True,rows=lambda:[{"id":"bay1"}])
+        hass=SimpleNamespace(data={"chooks":SimpleNamespace(closed=False,reader_manager=reader_manager)},
+                             async_create_background_task=schedule)
+        connection=Mock(user=SimpleNamespace(is_admin=True))
+        interface.reader_policy(hass,connection,{"id":1,"automatic_updates":True})
+        await tasks.pop()
+        reader_manager.configure_policy.assert_awaited_once_with(True)
+        interface.readers(hass,connection,{"id":2})
+        connection.send_result.assert_called_with(2,{"automatic_updates":True,"readers":[{"id":"bay1"}]})

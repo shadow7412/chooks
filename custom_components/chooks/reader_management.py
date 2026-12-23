@@ -329,6 +329,23 @@ class Builder:
         return await self.call("get_job", {"job_id":ident,"tail_lines":0})
 
 
+def restore_settings(data):
+    """Legacy device flags never implicitly grant integration-wide authority."""
+    if not isinstance(data, dict):
+        return False, {}, False
+    if isinstance(data.get("readers"),dict) and type(data.get("automatic_updates")) is bool:
+        entries = data["readers"]
+        automatic_updates = data["automatic_updates"]
+        migrated = False
+    else:
+        entries = data
+        automatic_updates = False
+        migrated = True
+    cleaned = {ident:{key:val for key,val in entry.items() if key != "auto"}
+               for ident,entry in entries.items() if isinstance(entry,dict)}
+    return automatic_updates, cleaned, migrated or cleaned != entries
+
+
 class ReaderManager:
     def __init__(self, hass):
         self.hass = hass
@@ -338,12 +355,15 @@ class ReaderManager:
         self.lock = asyncio.Lock()
         self.unsub = None
         self.closed = False
-        self.auto_stop = set()
+        self.automatic_updates = False
+        self.auto_stop = False
 
     async def start(self):
         file = Path(__file__).with_name("manifest.json")
         self.target = await self.hass.async_add_executor_job(lambda: json.loads(file.read_text())["version"])
-        self.entries = await self.storage.async_load() or {}
+        self.automatic_updates, self.entries, migrated = restore_settings(await self.storage.async_load())
+        if migrated:
+            await self.save()
         self.unsub = async_track_time_interval(self.hass, self.tick, timedelta(seconds=30))
 
     def close(self):
@@ -356,30 +376,39 @@ class ReaderManager:
         for row in result:
             settings = self.entries.get(row["id"], {})
             row["firmware"] = {"target":self.target, "current":row["diagnostics"].get("version"),
-                "auto":bool(settings.get("auto")), "status":settings.get("status","idle"),
+                "status":settings.get("status","idle"),
                 "message":settings.get("message") or eligibility(row,self.target) or "Ready to update",
                 "eligible":eligibility(row,self.target) is None}
         return result
 
     async def save(self):
-        await self.storage.async_save(self.entries)
+        await self.storage.async_save({"automatic_updates":self.automatic_updates,"readers":self.entries})
 
-    def upload_allowed(self, row, config):
-        return bool(config.get("manual") or (config.get("auto") and row["id"] not in self.auto_stop))
+    def upload_allowed(self, config):
+        return bool(config.get("manual") or (self.automatic_updates and not self.auto_stop))
 
-    async def configure(self, ident, auto=None, update=False, recover=False):
-        # Record stop intent before waiting for a long-running build check holding
-        # the manager lock. The persisted option is written under that lock.
-        if auto is False:
-            self.auto_stop.add(ident)
+    async def configure_policy(self, enabled):
+        # Latch opt-out immediately, including while a different reader's
+        # build verification owns the manager lock.
+        if not enabled:
+            self.auto_stop = True
+        async with self.lock:
+            self.automatic_updates = enabled
+            try:
+                await self.save()
+            except Exception:
+                # An unverified policy write must never initiate an OTA.
+                self.automatic_updates = False
+                self.auto_stop = True
+                raise
+            self.auto_stop = False
+
+    async def configure(self, ident, update=False, recover=False):
         async with self.lock:
             row = next((row for row in readers(self.hass) if row["id"] == ident),None)
             if not row:
-                self.auto_stop.discard(ident)
                 raise UpdateError("Reader not found")
             config = self.entries.setdefault(ident,{})
-            if auto is not None:
-                config["auto"] = auto
             if recover:
                 if config.get("status") not in ACTIVE:
                     raise UpdateError("No active update to reconcile")
@@ -395,8 +424,6 @@ class ReaderManager:
                 config["status"] = "idle"
                 config["message"] = ""
             await self.save()
-            if auto is not None:
-                self.auto_stop.discard(ident)
 
     async def tick(self, _now=None):
         if self.closed or self.lock.locked():
@@ -410,12 +437,12 @@ class ReaderManager:
                 return  # only one update at a time, including verification
             for ident, row in rows.items():
                 config = self.entries.get(ident, {})
-                if not (config.get("requested") or (config.get("auto") and ident not in self.auto_stop)):
+                if not (config.get("requested") or (self.automatic_updates and not self.auto_stop)):
                     continue
                 if config.get("status") == "failed" and config.get("target") == self.target and not config.get("requested"):
                     continue
                 if eligibility(row,self.target) is None:
-                    await self.begin(row,config)
+                    await self.begin(row,self.entries.setdefault(ident,{}))
                     return
 
     async def begin(self,row,config):
@@ -427,7 +454,7 @@ class ReaderManager:
             filename, digest = await builder.prepare(row,self.target)
             if self.closed:
                 raise UpdateError("Integration unloaded after preparation")
-            if not self.upload_allowed(row,config):
+            if not self.upload_allowed(config):
                 config.update(status="cancelled",message="Automatic update disabled; nothing uploaded")
                 await self.save()
                 return
@@ -460,7 +487,7 @@ class ReaderManager:
                 if state in TERMINAL or (state == "completed" and job.get("exit_code") != 0):
                     config.update(status="failed",message="Device Builder job failed; inspect it before retrying")
                 elif state == "completed" and status == "compiling":
-                    if not config.get("manual") and (not config.get("auto") or (row and row["id"] in self.auto_stop)):
+                    if not config.get("manual") and (not self.automatic_updates or self.auto_stop):
                         config.update(status="cancelled",message="Automatic update disabled; compiled but nothing uploaded")
                     else:
                         config.update(status="ready",message="Build completed; waiting for reader queue to drain")
@@ -468,7 +495,7 @@ class ReaderManager:
                     config.update(status="verifying",message="Upload completed; waiting for exact version on reconnect")
                 elif state in ("queued","running"):
                     config["message"] = ("Compile: " if status=="compiling" else "Upload: ") + state
-                    if status=="uploading" and state=="queued" and (not row or eligibility(row,config["target"]) is not None or not self.upload_allowed(row,config)):
+                    if status=="uploading" and state=="queued" and (not row or eligibility(row,config["target"]) is not None or not self.upload_allowed(config)):
                         await builder.call("cancel_job",{"job_id":config["upload_job"]})
                         config["message"]="Reader became unsafe to update; cancellation requested"
                 else:
@@ -480,7 +507,7 @@ class ReaderManager:
                 config.update(status="failed",message="Integration release changed during compile; review before retry")
             elif row is None:
                 config["message"]="Reader not found"
-            elif not self.upload_allowed(row,config):
+            elif not self.upload_allowed(config):
                 config.update(status="cancelled",message="Automatic update disabled; compiled but nothing uploaded")
             elif blocker := eligibility(row,config["target"]):
                 config["message"]=blocker
@@ -492,7 +519,7 @@ class ReaderManager:
                     # Recheck live HA sensor after builder validation. The remaining
                     # race is between the check and the actual OTA start.
                     latest = next((r for r in readers(self.hass) if r["id"] == row["id"]),None)
-                    if not self.upload_allowed(row,config):
+                    if not self.upload_allowed(config):
                         config.update(status="cancelled",message="Automatic update disabled; compiled but nothing uploaded")
                     elif not latest or eligibility(latest,config["target"]) is not None:
                         config["message"]="Reader offline or scan queue not empty; waiting"
@@ -500,7 +527,7 @@ class ReaderManager:
                         config.update(status="submitting_upload",message="Submitting OTA upload only")
                         await self.save()
                         latest = next((r for r in readers(self.hass) if r["id"] == row["id"]),None)
-                        if not self.upload_allowed(row,config):
+                        if not self.upload_allowed(config):
                             config.update(status="cancelled",message="Automatic update disabled; compiled but nothing uploaded")
                             await self.save()
                             return
@@ -510,13 +537,13 @@ class ReaderManager:
                             return
                         def still_ready():
                             current = next((r for r in readers(self.hass) if r["id"] == row["id"]),None)
-                            return not self.closed and self.upload_allowed(row,config) and current is not None and eligibility(current,config["target"]) is None
+                            return not self.closed and self.upload_allowed(config) and current is not None and eligibility(current,config["target"]) is None
                         result = await builder.upload(config["configuration"], guard=still_ready)
                         if not result.get("job_id") or result.get("configuration") != config["configuration"]:
                             raise UpdateError("Upload job not verified")
                         config.update(status="uploading",upload_job=result["job_id"],message="Uploading compiled binary")
                 except UploadHeld:
-                    if self.upload_allowed(row,config):
+                    if self.upload_allowed(config):
                         config.update(status="ready",message="Reader no longer ready; nothing uploaded")
                     else:
                         config.update(status="cancelled",message="Automatic update disabled; compiled but nothing uploaded")

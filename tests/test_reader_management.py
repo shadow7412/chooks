@@ -136,9 +136,10 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
         controller.save=AsyncMock()
         controller.target=TARGET
         controller.closed=False
-        controller.auto_stop=set()
-        settings={"auto":True}
-        controller.entries={"bay1":settings, "bay2":{"auto":True}}
+        controller.automatic_updates=True
+        controller.auto_stop=False
+        settings={}
+        controller.entries={"bay1":settings}
         builder=Mock(prepare=AsyncMock(return_value=("chooks.yaml",HASH)),
                      compile=AsyncMock(return_value={"job_id":"c"}),
                      verify_build=AsyncMock(return_value="deadbeef"),
@@ -175,8 +176,9 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
         controller.save=AsyncMock()
         controller.target=TARGET
         controller.closed=False
-        controller.auto_stop=set()
-        settings={"auto":True,"status":"submitting_upload","target":TARGET}
+        controller.automatic_updates=True
+        controller.auto_stop=False
+        settings={"status":"submitting_upload","target":TARGET}
         controller.entries={"bay1":settings}
         with patch.object(manager,"Builder") as builder,patch.object(manager,"readers",return_value=[row()]):
             await controller.tick()
@@ -198,8 +200,9 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
                 controller.save=AsyncMock()
                 controller.target=TARGET
                 controller.closed=False
-                controller.auto_stop=set()
-                settings={"auto":True,"requested":manual}
+                controller.automatic_updates=True
+                controller.auto_stop=False
+                settings={"requested":manual}
                 controller.entries={"bay1":settings}
                 builder=Mock(prepare=AsyncMock(return_value=("chooks.yaml",HASH)),
                     compile=AsyncMock(return_value={"job_id":"c"}),
@@ -209,7 +212,7 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
                 with patch.object(manager,"Builder",return_value=builder),patch.object(manager,"readers",return_value=[row()]):
                     await controller.tick()
                     self.assertEqual(settings["status"],"compiling")
-                    await controller.configure("bay1",auto=False)
+                    await controller.configure_policy(False)
                     await controller.tick()
                     if manual:
                         self.assertEqual(settings["status"],"ready")
@@ -228,8 +231,9 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
         controller.save=AsyncMock()
         controller.target=TARGET
         controller.closed=False
-        controller.auto_stop=set()
-        settings={"auto":True,"status":"ready","target":TARGET,"configuration":"chooks.yaml","manual":False}
+        controller.automatic_updates=True
+        controller.auto_stop=False
+        settings={"status":"ready","target":TARGET,"configuration":"chooks.yaml","manual":False}
         controller.entries={"bay1":settings}
         started, finish=asyncio.Event(),asyncio.Event()
         async def verify(*args):
@@ -240,13 +244,13 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(manager,"Builder",return_value=builder),patch.object(manager,"readers",return_value=[row()]):
             tick=asyncio.create_task(controller.tick())
             await started.wait()
-            disable=asyncio.create_task(controller.configure("bay1",auto=False))
+            disable=asyncio.create_task(controller.configure_policy(False))
             await asyncio.sleep(0)
-            self.assertIn("bay1",controller.auto_stop)
+            self.assertTrue(controller.auto_stop)
             finish.set()
             await tick
             await disable
-            self.assertFalse(settings["auto"])
+            self.assertFalse(controller.automatic_updates)
             self.assertEqual(settings["status"],"cancelled")
             builder.upload.assert_not_awaited()
 
@@ -262,3 +266,86 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(manager.UploadHeld):
             await builder.upload("chooks.yaml",guard=lambda:False)
         ws.send_json.assert_not_awaited()
+
+
+    async def test_legacy_policy_does_not_silently_enable_fleet_and_preserves_jobs(self):
+        import asyncio
+        data={"old_reader":{"auto":True,"status":"compiling","compile_job":"c","target":"0.2.0b3","manual":False},
+              "other_reader":{"auto":False,"status":"ready","compile_job":"d","manual":True}}
+        expected={k:{x:y for x,y in v.items() if x!="auto"} for k,v in data.items()}
+        auto,entries,changed=manager.restore_settings(data)
+        self.assertFalse(auto)
+        self.assertTrue(changed)
+        self.assertEqual(entries,expected)
+        self.assertEqual(manager.restore_settings({"automatic_updates":True,"readers":expected}),
+                         (True,expected,False))
+        controller=object.__new__(manager.ReaderManager)
+        controller.hass=SimpleNamespace(async_add_executor_job=asyncio.to_thread)
+        controller.storage=SimpleNamespace(async_load=AsyncMock(return_value=data),async_save=AsyncMock())
+        with patch.object(manager,"async_track_time_interval",return_value=lambda:None):
+            await controller.start()
+        controller.storage.async_save.assert_awaited_once_with({"automatic_updates":False,"readers":expected})
+        self.assertFalse(controller.automatic_updates)
+
+    async def test_global_policy_updates_current_and_new_readers_serially_only_if_proven(self):
+        import asyncio
+        controller=object.__new__(manager.ReaderManager)
+        controller.lock=asyncio.Lock()
+        controller.hass=Mock()
+        controller.save=AsyncMock()
+        controller.target=TARGET
+        controller.closed=False
+        controller.automatic_updates=False
+        controller.auto_stop=False
+        controller.entries={}
+        first=row()
+        second=row(id="bay2",bay=2)
+        unknown=row(id="unproven",bay=3,diagnostics={"version":None,"pending":"0"})
+        builder=Mock(prepare=AsyncMock(side_effect=lambda r,t:(f"bay{r['bay']}.yaml",HASH)),
+            compile=AsyncMock(side_effect=lambda f:{"job_id":f+"-c"}),
+            verify_build=AsyncMock(return_value="deadbeef"),
+            upload=AsyncMock(side_effect=lambda f,**kwargs:{"job_id":f+"-u","configuration":f}),
+            job=AsyncMock(side_effect=lambda job:{"configuration":job[:-2],"status":"completed","exit_code":0}))
+        with patch.object(manager,"Builder",return_value=builder),patch.object(manager,"readers",return_value=[first,unknown]) as discovery:
+            await controller.tick()
+            builder.prepare.assert_not_awaited()
+            self.assertEqual(controller.entries,{})
+            await controller.configure_policy(True)
+            await controller.tick()
+            self.assertEqual(controller.entries["bay1"]["status"],"compiling")
+            # Reader 2 becomes known after opt-in without individual configuration.
+            discovery.return_value=[first,second,unknown]
+            await controller.tick()
+            self.assertEqual(controller.entries["bay1"]["status"],"ready")
+            self.assertNotIn("bay2",controller.entries)
+            await controller.tick()
+            await controller.tick()
+            self.assertEqual(controller.entries["bay1"]["status"],"verifying")
+            discovery.return_value=[{**first,"diagnostics":{"version":TARGET,"pending":"0"}},second,unknown]
+            await controller.tick()
+            self.assertEqual(controller.entries["bay1"]["status"],"complete")
+            await controller.tick()
+            self.assertEqual(controller.entries["bay2"]["status"],"compiling")
+            self.assertNotIn("unproven",controller.entries)
+            self.assertEqual(builder.prepare.await_count,2)
+            await controller.configure_policy(False)
+            await controller.tick()
+            self.assertEqual(controller.entries["bay2"]["status"],"cancelled")
+            self.assertEqual(builder.upload.await_count,1)
+
+    async def test_global_policy_saved_readers_shape_and_failed_save_is_safe(self):
+        import asyncio
+        controller=object.__new__(manager.ReaderManager)
+        controller.lock=asyncio.Lock()
+        controller.entries={"existing":{"status":"ready","compile_job":"x"}}
+        controller.automatic_updates=False
+        controller.auto_stop=False
+        controller.storage=SimpleNamespace(async_save=AsyncMock())
+        await controller.configure_policy(True)
+        controller.storage.async_save.assert_awaited_once_with(
+            {"automatic_updates":True,"readers":controller.entries})
+        controller.storage.async_save.side_effect=RuntimeError("disk failed")
+        with self.assertRaises(RuntimeError):
+            await controller.configure_policy(True)
+        self.assertFalse(controller.automatic_updates)
+        self.assertTrue(controller.auto_stop)
