@@ -26,6 +26,10 @@ class UpdateError(Exception):
     """Only safe, non-secret messages pass through to the admin panel."""
 
 
+class UploadHeld(UpdateError):
+    """Final local gate stopped the upload before sending its command."""
+
+
 def readers(hass):
     devices = dr.async_get(hass)
     entities = er.async_get(hass)
@@ -196,7 +200,7 @@ class Builder:
         except (aiohttp.ClientError, asyncio.TimeoutError, KeyError, TypeError, ValueError):
             raise UpdateError("Device Builder request not verified; inspect Device Builder") from None
 
-    async def websocket(self, command, args):
+    async def websocket(self, command, args, guard=None):
         ident = uuid4().hex
         try:
             async with asyncio.timeout(15):
@@ -204,6 +208,8 @@ class Builder:
                     info = await ws.receive_json()
                     if info.get("requires_auth") is not False:
                         raise UpdateError("Device Builder WebSocket requires authentication; update manually")
+                    if guard is not None and not guard():
+                        raise UploadHeld("Reader update no longer authorised or ready")
                     await ws.send_json({"command":command,"message_id":ident,"args":args})
                     while True:
                         result = await ws.receive_json()
@@ -239,27 +245,51 @@ class Builder:
             raise UpdateError("Device Builder already has a job for this reader")
         return jobs
 
+    async def restore_pin(self, config, edit, original_raw, original_digest, written_digest):
+        """Only reverse our exact tagged edit, never a concurrent editor save."""
+        try:
+            latest = await self.call("get_config", {"configuration":config,"with_hash":True})
+            expected = original_raw.replace(*edit, 1)
+            if (latest.get("sha256") != written_digest or
+                    latest.get("yaml","").rstrip("\n") != expected.rstrip("\n")):
+                return False
+            reverted = await self.call("edit_config", {"configuration":config,"expected_hash":written_digest,
+                "edits":[{"old_text":edit[1],"new_text":edit[0]}]})
+            return reverted.get("sha256") == original_digest
+        except (UpdateError, AttributeError, TypeError):
+            return False
+
     async def prepare(self, row, target):
         device = await self.device(row)
         await self.assert_idle(device)
         config = device["configuration"]
         result = await self.call("get_config", {"configuration": config, "with_hash": True})
-        raw, digest = result.get("yaml"), result.get("sha256")
-        if not isinstance(raw, str) or not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{64}", digest):
+        raw, original_digest = result.get("yaml"), result.get("sha256")
+        if not isinstance(raw, str) or not isinstance(original_digest, str) or not re.fullmatch("[a-f0-9]{64}", original_digest):
             raise UpdateError("Device Builder did not return a verifiable configuration")
         edit = package_edit(raw, row["bay"], target, row["diagnostics"]["version"])
+        digest = original_digest
         if edit:
-            result = await self.call("edit_config", {"configuration": config, "expected_hash": digest,
-                "edits": [{"old_text": edit[0], "new_text": edit[1]}]})
-            digest = result.get("sha256")
+            try:
+                result = await self.call("edit_config", {"configuration": config, "expected_hash": original_digest,
+                    "edits": [{"old_text": edit[0], "new_text": edit[1]}]})
+                digest = result.get("sha256")
+            except (UpdateError, AttributeError) as exc:
+                raise UpdateError("Package edit not verified; inspect Device Builder before retrying") from None
             if not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{64}", digest):
-                raise UpdateError("Package edit not verified")
-        if not (await self.call("validate_config", {"configuration":config,"tail_lines":0})).get("success"):
-            raise UpdateError("Updated package failed validation; inspect Device Builder")
-        # No arbitrary config edit after validation: prove the exact same file again.
-        latest = await self.call("get_config", {"configuration":config,"with_hash":True})
-        if latest.get("sha256") != digest or package_edit(latest.get("yaml"), row["bay"], target, row["diagnostics"]["version"]) is not None:
-            raise UpdateError("Configuration changed during validation")
+                raise UpdateError("Package edit not verified; inspect Device Builder before retrying")
+        try:
+            if not (await self.call("validate_config", {"configuration":config,"tail_lines":0})).get("success"):
+                raise UpdateError("Updated package failed validation")
+            latest = await self.call("get_config", {"configuration":config,"with_hash":True})
+            if latest.get("sha256") != digest or package_edit(latest.get("yaml"), row["bay"], target, row["diagnostics"]["version"]) is not None:
+                raise UpdateError("Configuration changed during validation")
+        except (UpdateError, AttributeError, TypeError) as exc:
+            reason = str(exc) if isinstance(exc,UpdateError) else "Device Builder validation not verified"
+            if edit:
+                restored = await self.restore_pin(config,edit,raw,original_digest,digest)
+                reason += "; original pin restored" if restored else "; original pin could not be safely restored; inspect Device Builder before retrying"
+            raise UpdateError(reason) from None
         return config, digest
 
     async def compile(self, config):
@@ -290,10 +320,10 @@ class Builder:
             raise UpdateError("Compiled configuration hash changed")
         return build_hash
 
-    async def upload(self, config):
+    async def upload(self, config, guard):
         # Unlike install, this does not queue another compile or defer a flash
         # until a disconnected reader comes back.
-        return await self.websocket("firmware/upload", {"configuration":config,"port":"OTA"})
+        return await self.websocket("firmware/upload", {"configuration":config,"port":"OTA"}, guard=guard)
 
     async def job(self, ident):
         return await self.call("get_job", {"job_id":ident,"tail_lines":0})
@@ -308,6 +338,7 @@ class ReaderManager:
         self.lock = asyncio.Lock()
         self.unsub = None
         self.closed = False
+        self.auto_stop = set()
 
     async def start(self):
         file = Path(__file__).with_name("manifest.json")
@@ -333,10 +364,18 @@ class ReaderManager:
     async def save(self):
         await self.storage.async_save(self.entries)
 
+    def upload_allowed(self, row, config):
+        return bool(config.get("manual") or (config.get("auto") and row["id"] not in self.auto_stop))
+
     async def configure(self, ident, auto=None, update=False, recover=False):
+        # Record stop intent before waiting for a long-running build check holding
+        # the manager lock. The persisted option is written under that lock.
+        if auto is False:
+            self.auto_stop.add(ident)
         async with self.lock:
             row = next((row for row in readers(self.hass) if row["id"] == ident),None)
             if not row:
+                self.auto_stop.discard(ident)
                 raise UpdateError("Reader not found")
             config = self.entries.setdefault(ident,{})
             if auto is not None:
@@ -356,6 +395,8 @@ class ReaderManager:
                 config["status"] = "idle"
                 config["message"] = ""
             await self.save()
+            if auto is not None:
+                self.auto_stop.discard(ident)
 
     async def tick(self, _now=None):
         if self.closed or self.lock.locked():
@@ -369,7 +410,7 @@ class ReaderManager:
                 return  # only one update at a time, including verification
             for ident, row in rows.items():
                 config = self.entries.get(ident, {})
-                if not (config.get("auto") or config.get("requested")):
+                if not (config.get("requested") or (config.get("auto") and ident not in self.auto_stop)):
                     continue
                 if config.get("status") == "failed" and config.get("target") == self.target and not config.get("requested"):
                     continue
@@ -378,7 +419,7 @@ class ReaderManager:
                     return
 
     async def begin(self,row,config):
-        config.update(status="preparing", target=self.target, requested=False, message="Validating release package",
+        config.update(status="preparing", target=self.target, manual=bool(config.get("requested")), requested=False, message="Validating release package",
                       configuration=None, config_hash=None, build_hash=None, compile_job=None, upload_job=None)
         await self.save()
         try:
@@ -386,6 +427,10 @@ class ReaderManager:
             filename, digest = await builder.prepare(row,self.target)
             if self.closed:
                 raise UpdateError("Integration unloaded after preparation")
+            if not self.upload_allowed(row,config):
+                config.update(status="cancelled",message="Automatic update disabled; nothing uploaded")
+                await self.save()
+                return
             config.update(status="submitting_compile",configuration=filename,config_hash=digest,
                           message="Submitting compile only")
             await self.save()
@@ -415,12 +460,15 @@ class ReaderManager:
                 if state in TERMINAL or (state == "completed" and job.get("exit_code") != 0):
                     config.update(status="failed",message="Device Builder job failed; inspect it before retrying")
                 elif state == "completed" and status == "compiling":
-                    config.update(status="ready",message="Build completed; waiting for reader queue to drain")
+                    if not config.get("manual") and (not config.get("auto") or (row and row["id"] in self.auto_stop)):
+                        config.update(status="cancelled",message="Automatic update disabled; compiled but nothing uploaded")
+                    else:
+                        config.update(status="ready",message="Build completed; waiting for reader queue to drain")
                 elif state == "completed":
                     config.update(status="verifying",message="Upload completed; waiting for exact version on reconnect")
                 elif state in ("queued","running"):
                     config["message"] = ("Compile: " if status=="compiling" else "Upload: ") + state
-                    if status=="uploading" and state=="queued" and (not row or eligibility(row,config["target"]) is not None):
+                    if status=="uploading" and state=="queued" and (not row or eligibility(row,config["target"]) is not None or not self.upload_allowed(row,config)):
                         await builder.call("cancel_job",{"job_id":config["upload_job"]})
                         config["message"]="Reader became unsafe to update; cancellation requested"
                 else:
@@ -432,6 +480,8 @@ class ReaderManager:
                 config.update(status="failed",message="Integration release changed during compile; review before retry")
             elif row is None:
                 config["message"]="Reader not found"
+            elif not self.upload_allowed(row,config):
+                config.update(status="cancelled",message="Automatic update disabled; compiled but nothing uploaded")
             elif blocker := eligibility(row,config["target"]):
                 config["message"]=blocker
             else:
@@ -442,20 +492,34 @@ class ReaderManager:
                     # Recheck live HA sensor after builder validation. The remaining
                     # race is between the check and the actual OTA start.
                     latest = next((r for r in readers(self.hass) if r["id"] == row["id"]),None)
-                    if not latest or eligibility(latest,config["target"]) is not None:
+                    if not self.upload_allowed(row,config):
+                        config.update(status="cancelled",message="Automatic update disabled; compiled but nothing uploaded")
+                    elif not latest or eligibility(latest,config["target"]) is not None:
                         config["message"]="Reader offline or scan queue not empty; waiting"
                     else:
                         config.update(status="submitting_upload",message="Submitting OTA upload only")
                         await self.save()
                         latest = next((r for r in readers(self.hass) if r["id"] == row["id"]),None)
+                        if not self.upload_allowed(row,config):
+                            config.update(status="cancelled",message="Automatic update disabled; compiled but nothing uploaded")
+                            await self.save()
+                            return
                         if self.closed or not latest or eligibility(latest,config["target"]) is not None:
                             config.update(status="ready",message="Reader no longer available with empty queue; waiting")
                             await self.save()
                             return
-                        result = await builder.upload(config["configuration"])
+                        def still_ready():
+                            current = next((r for r in readers(self.hass) if r["id"] == row["id"]),None)
+                            return not self.closed and self.upload_allowed(row,config) and current is not None and eligibility(current,config["target"]) is None
+                        result = await builder.upload(config["configuration"], guard=still_ready)
                         if not result.get("job_id") or result.get("configuration") != config["configuration"]:
                             raise UpdateError("Upload job not verified")
                         config.update(status="uploading",upload_job=result["job_id"],message="Uploading compiled binary")
+                except UploadHeld:
+                    if self.upload_allowed(row,config):
+                        config.update(status="ready",message="Reader no longer ready; nothing uploaded")
+                    else:
+                        config.update(status="cancelled",message="Automatic update disabled; compiled but nothing uploaded")
                 except UpdateError as exc:
                     config.update(status="uncertain" if config["status"]=="submitting_upload" else "failed",message=str(exc))
         if config["status"] in ("verifying","uncertain","ready") and row and row["online"]:
