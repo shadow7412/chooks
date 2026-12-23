@@ -42,7 +42,7 @@ class StoreTests(unittest.TestCase):
         self.assertIsNone(second["next_offset"])
         self.assertGreater(first["visits"][0]["arrived_at"], second["visits"][0]["arrived_at"])
         self.assertEqual(first["visits"][0]["observation_count"], 1)
-        self.assertTrue(self.store.delete(TAG, self.start + 4000))
+        self.assertTrue(self.store.retire(TAG, self.start + 4000))
         self.assertEqual(self.store.history(TAG, 0)["visits"], [])
 
     def test_v1_migration_retains_data(self):
@@ -109,7 +109,7 @@ class StoreTests(unittest.TestCase):
 
     def test_delete_blocks_stale_replay_and_can_reenrol(self):
         self.scan(0)
-        self.assertTrue(self.store.delete(TAG, self.start + 5))
+        self.assertTrue(self.store.retire(TAG, self.start + 5))
         self.assertEqual(self.store.snapshot(self.start + 8), [])
         self.assertEqual(self.store.inactive_tags(), [TAG])
         self.assertFalse(self.scan(0))
@@ -121,7 +121,7 @@ class StoreTests(unittest.TestCase):
         self.scan(0)
         self.store.edit(TAG, "Old hen", "17")
         old_id = self.snapshot()["id"]
-        self.store.delete(TAG, self.start+5)
+        self.store.retire(TAG, self.start+5)
         self.assertFalse(self.scan(0))
         self.assertTrue(self.scan(10))
         self.assertNotEqual(old_id, self.snapshot(10)["id"])
@@ -131,6 +131,21 @@ class StoreTests(unittest.TestCase):
         self.assertNotEqual(report["rows"][0][8],report["rows"][1][8])
         self.assertEqual(report["rows"][0][9],"")
         self.assertTrue(report["rows"][1][9])
+
+    def test_permanent_delete_does_not_affect_reused_tag(self):
+        self.scan(0)
+        old=self.snapshot()["id"]
+        self.store.retire(TAG,self.start+5)
+        self.scan(10)
+        current=self.snapshot(10)["id"]
+        self.assertEqual(self.store.retired()[0]["id"],old)
+        self.assertTrue(self.store.delete(old,self.start+15))
+        self.assertEqual(self.store.retired(),[])
+        self.assertEqual(self.snapshot(15)["id"],current)
+        self.assertEqual(len(self.store.report("events","2026-12-22","2026-12-23",0)["rows"]),1)
+        self.assertTrue(self.store.delete(current,self.start+20))
+        self.assertEqual(self.store.snapshot(self.start+20),[])
+        self.assertEqual(self.store.report("events","2026-12-22","2026-12-23",0)["rows"],[])
 
     def test_duplicate_id_cannot_create_orphan(self):
         self.scan(0)

@@ -96,20 +96,48 @@ async def edit(hass, connection, msg):
 
 @websocket_api.require_admin
 @websocket_api.websocket_command({
-    "type": "chooks/delete", "tag": str, "confirm": str,
+    "type": "chooks/retire", "tag": str, "confirm": str,
 })
 @websocket_api.async_response
-async def delete(hass, connection, msg):
+async def retire(hass, connection, msg):
     if not TAG.fullmatch(msg["tag"]) or msg["confirm"] != msg["tag"]:
         connection.send_error(msg["id"], "invalid_format", "Confirm the exact RFID tag")
         return
     registry = registry_or_error(hass, connection, msg)
     if registry is None:
         return
-    if not await registry.delete(msg["tag"]):
+    if not await registry.retire(msg["tag"]):
         connection.send_error(msg["id"], "not_found", "Chicken not found")
         return
     connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({"type": "chooks/delete", "chicken_id": int, "confirm": int})
+@websocket_api.async_response
+async def delete(hass, connection, msg):
+    if msg["chicken_id"] <= 0 or msg["confirm"] != msg["chicken_id"]:
+        connection.send_error(msg["id"], "invalid_format", "Confirm the exact chicken ID")
+        return
+    registry = registry_or_error(hass, connection, msg)
+    if registry is None:
+        return
+    if not await registry.delete(msg["chicken_id"]):
+        connection.send_error(msg["id"], "not_found", "Chicken not found")
+        return
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({"type": "chooks/retired"})
+@websocket_api.async_response
+async def retired(hass, connection, msg):
+    registry = registry_or_error(hass, connection, msg)
+    if registry is None:
+        return
+    async with registry.lock:
+        rows = await registry.db(registry.store.retired)
+    connection.send_result(msg["id"], rows)
 
 
 @websocket_api.require_admin
@@ -185,7 +213,7 @@ async def async_setup_interface(hass):
             StaticPathConfig(PANEL, str(directory / "manage.js"), False),
             StaticPathConfig("/chooks/frontend/shared.js", str(directory / "shared.js"), False),
         ])
-        for command in (snapshot, subscribe, history, edit, delete, report, readers):
+        for command in (snapshot, subscribe, history, edit, retire, delete, retired, report, readers):
             websocket_api.async_register_command(hass, command)
         hass.data[REGISTERED] = True
 

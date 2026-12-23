@@ -63,7 +63,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         await self.registry.edit(TAG, "Hen Solo", "18")
         self.assertEqual(self.registry.hens[TAG]["name"], "Hen Solo")
         self.assertEqual(self.registry.hens[TAG]["printed_tag"], "18")
-        await self.registry.delete(TAG)
+        await self.registry.retire(TAG)
         self.assertEqual(self.registry.hens, {})
         self.assertEqual(await self.registry.record_visit(self.call()), {"event_id": "r_nonce_1"})
         self.assertEqual(self.count(), 1)

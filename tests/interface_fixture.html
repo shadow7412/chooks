@@ -11,10 +11,11 @@ import "../custom_components/chooks/www/attendance.js";
 import "../custom_components/chooks/www/manage.js";
 const now = Date.now();
 const rows = [
- {tag:"999_000000000001",name:"Hen Solo",printed_tag:"A17",status:"green",attendance:96,scans:23,last_bay:"Bay 1",last_seen:new Date(now-3600000).toISOString()},
- {tag:"999_000000000002",name:"Leia",printed_tag:"B29",status:"yellow",attendance:73,scans:15,last_bay:"Bay 2",last_seen:new Date(now-90000000).toISOString()},
- {tag:"999_000000000003",name:"Chewbecca",printed_tag:"C11",status:"red",attendance:49,scans:8,last_bay:"Bay 1",last_seen:new Date(now-8*86400000).toISOString()}
+ {id:1,tag:"999_000000000001",name:"Hen Solo",printed_tag:"A17",status:"green",attendance:96,scans:23,last_bay:"Bay 1",last_seen:new Date(now-3600000).toISOString()},
+ {id:2,tag:"999_000000000002",name:"Leia",printed_tag:"B29",status:"yellow",attendance:73,scans:15,last_bay:"Bay 2",last_seen:new Date(now-90000000).toISOString()},
+ {id:3,tag:"999_000000000003",name:"Chewbecca",printed_tag:"C11",status:"red",attendance:49,scans:8,last_bay:"Bay 1",last_seen:new Date(now-8*86400000).toISOString()}
 ];
+const retired=[];
 const listeners = new Set();
 const update=()=>listeners.forEach(fn=>fn({}));
 const hass={user:{is_admin:true},connection:{async subscribeMessage(fn){listeners.add(fn);return ()=>listeners.delete(fn);}},
@@ -27,7 +28,9 @@ const hass={user:{is_admin:true},connection:{async subscribeMessage(fn){listener
    if(msg.type==="chooks/snapshot")return structuredClone(rows);
    if(msg.type==="chooks/history")return {visits:[{bay:"Bay 1",arrived_at:new Date(now-3600000).toISOString(),last_detected_at:new Date(now-3500000).toISOString(),observation_count:8}],next_offset:null};
    if(msg.type==="chooks/edit"){const row=rows.find(r=>r.tag===msg.tag);row.name=msg.name;row.printed_tag=msg.printed_tag;update();return;}
-   if(msg.type==="chooks/delete"){if(msg.confirm!==msg.tag)throw Error("Confirm RFID");rows.splice(rows.findIndex(r=>r.tag===msg.tag),1);update();return;}
+   if(msg.type==="chooks/retired")return structuredClone(retired);
+   if(msg.type==="chooks/retire"){if(msg.confirm!==msg.tag)throw Error("Confirm RFID");const [row]=rows.splice(rows.findIndex(r=>r.tag===msg.tag),1);retired.push({...row,retired_at:new Date().toISOString()});update();return;}
+   if(msg.type==="chooks/delete"){if(msg.confirm!==msg.chicken_id)throw Error("Confirm ID");const list=rows.some(r=>r.id===msg.chicken_id)?rows:retired;list.splice(list.findIndex(r=>r.id===msg.chicken_id),1);update();return;}
    throw Error("Unknown command");
  }};
 const card=document.createElement("chooks-attendance");card.hass=hass;card.setConfig({});document.querySelector("#card").append(card);

@@ -42,8 +42,8 @@ class ChooksManage extends RegistryElement {
       (this.error?'<p class="error" role="alert">'+esc(this.error)+'</p><button id="retry">Retry</button>':'')+
       (this.message?'<p class="notice" role="status">'+esc(this.message)+'</p>':'')+
       (this.problem?'<p class="error" role="alert">'+esc(this.problem)+'</p>':'')+
-      '<nav aria-label="Chooks sections">'+[["flock","Flock"],["readers","Readers"],["reports","Reports"]].map(([id,label])=>'<button data-tab="'+id+'" class="'+(this.tab===id?'active':'')+'">'+label+'</button>').join("")+'</nav>'+
-      (this.tab==="readers"?this.readerView():this.tab==="reports"?this.reportView():
+      '<nav aria-label="Chooks sections">'+[["flock","Flock"],["retired","Retired"],["readers","Readers"],["reports","Reports"]].map(([id,label])=>'<button data-tab="'+id+'" class="'+(this.tab===id?'active':'')+'">'+label+'</button>').join("")+'</nav>'+
+      (this.tab==="readers"?this.readerView():this.tab==="reports"?this.reportView():this.tab==="retired"?this.retiredView():
       '<div class="layout"><section><h2>Flock</h2>'+
       (this.rows===null?'<p class="empty">Loading…</p>':!rows.length?'<p class="empty">Scan a tag to register a chicken.</p>':sorted.map(x=>'<button class="hen '+(x.tag===this.selected?'active':'')+'" data-tag="'+esc(x.tag)+'"><span><b>'+esc(x.name)+'</b><small class="muted">'+esc(x.printed_tag||x.tag)+'</small><small>'+badge(x)+'</small></span><b>'+esc(x.attendance)+'%</b></button>').join(""))+
       '</section><section>'+(hen?this.details(hen):'<p class="empty">Choose a chicken to edit its details and see its visits.</p>')+'</section></div>')+'</main>';
@@ -63,13 +63,17 @@ class ChooksManage extends RegistryElement {
     byId("name")?.addEventListener("input",()=>this.editing=true);
     byId("printed")?.addEventListener("input",()=>this.editing=true);
     byId("cancel")?.addEventListener("click",()=>{this.editing=false;this.render();});
-    byId("delete")?.addEventListener("click",()=>this.remove(hen));
+    byId("retire")?.addEventListener("click",()=>this.remove(hen));
+    byId("delete")?.addEventListener("click",()=>this.permanentDelete(hen));
+    this.shadowRoot.querySelectorAll("button[data-delete-id]").forEach(button=>button.addEventListener("click",()=>this.permanentDelete(this.retiredData.find(row=>row.id===Number(button.dataset.deleteId)))));
+
     byId("more")?.addEventListener("click",()=>this.loadHistory(this.nextOffset));
   }
   selectTab(tab) {
     if(this.busy || (this.editing && !window.confirm("Discard unsaved changes?")))return;
     this.editing=false;this.tab=tab;this.problem="";this.message="";
     if(tab==="readers")this.loadReaders();
+    else if(tab==="retired")this.loadRetired();
     else if(tab==="reports") {
       if(!this.startDate) {
         const zone=this.hass?.config?.time_zone;
@@ -80,6 +84,26 @@ class ChooksManage extends RegistryElement {
       this.loadReport(0);
     }
     this.render();
+  }
+  async loadRetired() {
+    try { this.retiredData=await this.call("chooks/retired");this.problem=""; }
+    catch(err){this.problem=err.message||"Could not load retired chickens";}
+    this.render();
+  }
+  retiredView() {
+    return '<section><h2>Retired chickens</h2><p class="muted">History is kept in reports. RFID tags can be reused.</p>'+
+      (!this.retiredData?'<p>Loading…</p>':!this.retiredData.length?'<p class="empty">No retired chickens.</p>':
+      this.retiredData.map(row=>'<div class="visit"><span><strong>'+esc(row.name)+'</strong><br><span class="muted">'+esc(row.printed_tag||row.tag)+' · Retired '+esc(time(row.retired_at))+'</span></span><button class="danger" data-delete-id="'+esc(row.id)+'">Delete permanently</button></div>').join(""))+'</section>';
+  }
+  async permanentDelete(hen) {
+    if(!hen||this.busy||!window.confirm("Permanently delete "+hen.name+" and all of its history? This cannot be undone."))return;
+    this.busy=true;this.editing=false;this.problem="";this.render();
+    try {
+      await this.call("chooks/delete",{chicken_id:hen.id,confirm:hen.id});
+      this.message="Chicken permanently deleted";this.selected=null;this.visits=[];
+      if(this.tab==="retired")await this.loadRetired();else await this.refresh();
+    }catch(err){this.problem=err.message||"Could not delete chicken";}
+    finally{this.busy=false;this.render();}
   }
   async loadReaders() {
     try {this.readerData=await this.call("chooks/readers");this.problem="";}
@@ -123,7 +147,7 @@ class ChooksManage extends RegistryElement {
   }
   details(hen) {
     const disabled=this.busy?' disabled':'';
-    return '<h2>'+esc(hen.name)+'</h2><div class="muted rfid">RFID · '+esc(hen.tag)+'</div><form id="edit"><label for="name">Name</label><input id="name" maxlength="64" value="'+esc(hen.name)+'"'+disabled+'><label for="printed">Printed tag</label><input id="printed" value="'+esc(hen.printed_tag||"")+'" placeholder="Optional printed identifier"'+disabled+'><div class="actions"><button type="submit"'+disabled+'>Save</button><button type="button" id="cancel"'+disabled+'>Cancel</button><button type="button" class="danger" id="delete"'+disabled+'>Retire chicken</button></div></form>'+
+    return '<h2>'+esc(hen.name)+'</h2><div class="muted rfid">RFID · '+esc(hen.tag)+'</div><form id="edit"><label for="name">Name</label><input id="name" maxlength="64" value="'+esc(hen.name)+'"'+disabled+'><label for="printed">Printed tag</label><input id="printed" value="'+esc(hen.printed_tag||"")+'" placeholder="Optional printed identifier"'+disabled+'><div class="actions"><button type="submit"'+disabled+'>Save</button><button type="button" id="cancel"'+disabled+'>Cancel</button><button type="button" id="retire"'+disabled+'>Retire chicken</button><button type="button" class="danger" id="delete"'+disabled+'>Delete permanently</button></div></form>'+
       '<div class="stats"><div class="muted">Attendance '+attendance(hen)+'</div><div class="muted">Visits<strong>'+esc(hen.scans)+'</strong></div><div class="muted">Last seen<strong>'+esc(time(hen.last_seen))+'</strong></div><div class="muted">Last bay<strong>'+esc(hen.last_bay)+'</strong></div></div><h2>Visit history</h2>'+
       (this.visits.length?this.visits.map(v=>'<div class="visit"><span><strong>'+esc(time(v.arrived_at))+'</strong><br><span class="muted">Last detected: '+esc(time(v.last_detected_at))+'</span></span><span>'+esc(v.bay)+'<br><span class="muted">'+esc(v.observation_count)+' observations</span></span></div>').join(""):'<p class="empty">No visits loaded.</p>')+
       (this.nextOffset!==null?'<button id="more">Load more visits</button>':'');
@@ -149,7 +173,7 @@ class ChooksManage extends RegistryElement {
   async remove(hen) {
     if(this.busy||!window.confirm("Retire "+hen.name+"? Its history remains in reports and this RFID can be reused."))return;
     this.busy=true;this.editing=false;this.problem="";this.render();
-    try {await this.call("chooks/delete",{tag:hen.tag,confirm:hen.tag});this.selected=null;this.visits=[];this.message="Chicken retired";await this.refresh();}
+    try {await this.call("chooks/retire",{tag:hen.tag,confirm:hen.tag});this.selected=null;this.visits=[];this.message="Chicken retired";await this.refresh();}
     catch(err){this.problem=err.message||"Could not retire";}
     finally{this.busy=false;this.render();}
   }

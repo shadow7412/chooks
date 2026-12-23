@@ -163,12 +163,29 @@ class Store:
             "next_offset": offset + page_size if len(rows) > page_size else None,
         }
 
-    def delete(self, tag, now):
+    def retire(self, tag, now):
         with self.connection() as db:
             if not db.execute("UPDATE chickens SET retired_at=? WHERE tag=? AND retired_at IS NULL", (now, tag)).rowcount:
                 return False
             db.execute("INSERT INTO deleted VALUES (?, ?) ON CONFLICT(tag) DO UPDATE SET deleted_at=excluded.deleted_at", (tag, now))
             return True
+
+    def delete(self, chicken_id, now):
+        """Permanently erase only the selected lifetime, not another holder of the tag."""
+        with self.connection() as db:
+            row = db.execute("SELECT tag,retired_at FROM chickens WHERE id=?", (chicken_id,)).fetchone()
+            if not row:
+                return False
+            db.execute("DELETE FROM sightings WHERE chicken_id=?", (chicken_id,))
+            db.execute("DELETE FROM chickens WHERE id=?", (chicken_id,))
+            if row["retired_at"] is None:
+                db.execute("INSERT INTO deleted VALUES (?,?) ON CONFLICT(tag) DO UPDATE SET deleted_at=excluded.deleted_at", (row["tag"],now))
+            return True
+
+    def retired(self):
+        with self.connection() as db:
+            return [{**dict(row), "retired_at": iso(row["retired_at"])} for row in db.execute(
+                "SELECT id,tag,name,printed_tag,retired_at FROM chickens WHERE retired_at IS NOT NULL ORDER BY retired_at DESC,id DESC")]
 
     def snapshot(self, now, tag=None):
         """Derive attendance and visits from actual timestamps, including late deliveries."""

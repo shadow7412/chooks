@@ -98,11 +98,20 @@ class Registry:
                 await self.project()
             return changed
 
-    async def delete(self, tag):
+    async def retire(self, tag):
         async with self.lock:
             if self.closed:
                 return False
-            changed = await self.db(self.store.delete, tag, int(time.time()))
+            changed = await self.db(self.store.retire, tag, int(time.time()))
+            if changed:
+                await self.project()
+            return changed
+
+    async def delete(self, chicken_id):
+        async with self.lock:
+            if self.closed:
+                return False
+            changed = await self.db(self.store.delete, chicken_id, int(time.time()))
             if changed:
                 await self.project()
             return changed

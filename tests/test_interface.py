@@ -32,7 +32,7 @@ class InterfaceTests(IsolatedAsyncioTestCase):
              patch.object(interface.panel_custom, "async_register_panel", new_callable=AsyncMock) as panel, \
              patch.object(interface.frontend, "async_remove_panel") as remove_panel:
             await interface.async_setup_interface(hass)
-            self.assertEqual(register.call_count, 7)
+            self.assertEqual(register.call_count, 9)
             self.assertEqual(len(rows), 1)
             self.assertTrue(panel.call_args.kwargs["require_admin"])
             self.assertTrue(rows[0]["url"].startswith(interface.CARD+"?v="))
@@ -41,11 +41,11 @@ class InterfaceTests(IsolatedAsyncioTestCase):
             remove_panel.assert_called_once_with(hass, interface.PANEL_PATH)
             await interface.async_setup_interface(hass)
             self.assertEqual(hass.http.async_register_static_paths.await_count, 1)
-            self.assertEqual(register.call_count, 7)
+            self.assertEqual(register.call_count, 9)
 
     async def test_admin_commands_reject_regular_user(self):
         connection = Mock(user=SimpleNamespace(is_admin=False))
-        for command in (interface.edit, interface.delete, interface.history, interface.report, interface.readers):
+        for command in (interface.edit, interface.delete, interface.retire, interface.retired, interface.history, interface.report, interface.readers):
             with self.subTest(command=command.__name__), self.assertRaises(Unauthorized):
                 command(Mock(), connection, {"id": 1, "tag": TAG, "confirm": TAG})
         connection.send_result.assert_not_called()
@@ -55,16 +55,16 @@ class InterfaceTests(IsolatedAsyncioTestCase):
         def schedule(coro, *_args, **_kwargs):
             tasks.append(asyncio.create_task(coro))
         registry = SimpleNamespace(closed=False, edit=AsyncMock(return_value=True),
-                                   delete=AsyncMock(return_value=True))
+                                   delete=AsyncMock(return_value=True), retire=AsyncMock(return_value=True))
         hass = SimpleNamespace(data={"chooks": registry}, async_create_background_task=schedule)
         connection = Mock(user=SimpleNamespace(is_admin=True))
         interface.edit(hass, connection, {"id": 1, "tag":TAG, "name":"Hen", "printed_tag":"12"})
         await tasks.pop()
         registry.edit.assert_awaited_once_with(TAG,"Hen","12")
-        interface.delete(hass, connection, {"id": 2,"tag":TAG,"confirm":"wrong"})
+        interface.delete(hass, connection, {"id": 2,"chicken_id":1,"confirm":2})
         await tasks.pop()
         registry.delete.assert_not_awaited()
-        interface.delete(hass, connection, {"id": 3,"tag":TAG,"confirm":TAG})
+        interface.delete(hass, connection, {"id": 3,"chicken_id":1,"confirm":1})
         await tasks.pop()
-        registry.delete.assert_awaited_once_with(TAG)
+        registry.delete.assert_awaited_once_with(1)
         self.assertEqual(connection.send_result.call_count, 2)
