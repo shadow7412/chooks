@@ -2,6 +2,15 @@
 
 RFID chicken attendance monitoring for Home Assistant. A small HA custom integration owns the data; an ESPHome reader is replaceable hardware. No additional server/database add-on beyond the existing MQTT broker is required.
 
+### Dashboard and management (0.2 beta)
+
+After installing and setting up Chooks, add **Chooks attendance** from the dashboard card picker (or use `type: custom:chooks-attendance`). It shows attendance, last seen, last bay and overdue states, with one **Manage** link for administrators. The Chooks sidebar panel manages names, optional editable printed identifiers and visit history, with a confirmation before deleting a chicken.
+
+The printed identifier is stored separately from the immutable scanned RFID. No external lookup is performed in this version. The panel uses Home Assistant's authenticated WebSocket connection; edits, history and deletion require administrator privileges. Old MQTT commands remain compatible; new per-device name/delete controls are disabled by default so administration lives in the panel. If you use YAML-mode Lovelace resources, add `url: /chooks/frontend/attendance.js` with `type: module` to your configured resources list; the integration registers storage-mode resources automatically.
+
+The beta upgrades a v1 Chooks SQLite database in place, keeping existing observations and aliases. Back up the Home Assistant configuration before installing it; if reverting to 0.1.0, restore the pre-beta Chooks database (0.1.0 cannot open the newer schema). The ESPHome scanner protocol is unchanged.
+
+
 ## Install (Home Assistant OS)
 
 1. Install/start the Mosquitto broker add-on and configure the Home Assistant MQTT integration.

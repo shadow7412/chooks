@@ -30,6 +30,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.temp.cleanup)
         self.hass = SimpleNamespace(config=SimpleNamespace(path=lambda *parts: str(Path(self.temp.name).joinpath(*parts)), time_zone="Australia/Melbourne"), data={})
         self.hass.async_add_executor_job = asyncio.to_thread
+        self.hass.bus = SimpleNamespace(async_fire=Mock())
         self.registry = Registry(self.hass)
         self.hass.data["chooks"] = self.registry
         self.sent = []

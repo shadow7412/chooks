@@ -9,7 +9,7 @@ ha-api-tests:
   image: python:3.14-slim
   stage: test
   script:
-    - pip install homeassistant==2026.12.2 paho-mqtt==2.1.0
+    - pip install homeassistant==2026.12.2 paho-mqtt==2.1.0 home-assistant-frontend==20261125.5
     - python -m unittest discover -s tests -v
 scanner-config:
   image: python:3.12-slim
@@ -27,3 +27,9 @@ scanner-config:
         grep -Fq "chooks/readers/chooks_bay_${bay}/ack" "$source"
         grep -Fq "root[\"bay\"] = \"bay_${bay}\"" "$source"
       done
+
+frontend-syntax:
+  image: node:22-alpine
+  stage: test
+  script:
+    - for source in custom_components/chooks/www/*.js; do node --input-type=module --check < "$source" || exit; done

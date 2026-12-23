@@ -2,7 +2,7 @@
 import json
 
 FIELDS = {
-    "name": ("text", "Name", {"max":64, "icon":"mdi:tag-text"}),
+    "name": ("text", "Name", {"max":64, "icon":"mdi:tag-text", "enabled_by_default":False}),
     "scans": ("sensor", "Visits", {"icon":"mdi:counter", "state_class":"total"}),
     "first_seen": ("sensor", "First seen", {"device_class":"timestamp"}),
     "last_seen": ("sensor", "Last seen", {"device_class":"timestamp"}),
@@ -11,7 +11,7 @@ FIELDS = {
     "days_elapsed": ("sensor", "Days registered", {"icon":"mdi:calendar"}),
     "attendance": ("sensor", "Attendance", {"unit_of_measurement":"%", "state_class":"measurement", "suggested_display_precision":1}),
     "status": ("sensor", "Status", {"device_class":"enum", "options":["green","yellow","red"]}),
-    "delete": ("button", "Delete", {"icon":"mdi:delete", "entity_category":"config"}),
+    "delete": ("button", "Delete", {"icon":"mdi:delete", "entity_category":"config", "enabled_by_default":False}),
 }
 
 

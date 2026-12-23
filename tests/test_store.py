@@ -29,6 +29,46 @@ class StoreTests(unittest.TestCase):
     def snapshot(self, offset=0):
         return self.store.snapshot(self.start + offset)[0]
 
+    def test_edit_printed_tag_and_history(self):
+        for i in range(53):
+            self.scan(i * 70)
+        self.assertTrue(self.store.edit(TAG, "Hen Solo", "AU-17"))
+        row = self.snapshot(4000)
+        self.assertEqual((row["tag"], row["name"], row["printed_tag"]), (TAG, "Hen Solo", "AU-17"))
+        self.store.rename(TAG, "Leia")
+        self.assertEqual(self.snapshot(4000)["printed_tag"], "AU-17")
+        first = self.store.history(TAG, 0)
+        second = self.store.history(TAG, first["next_offset"])
+        self.assertEqual(len(first["visits"]), 50)
+        self.assertEqual(len(second["visits"]), 3)
+        self.assertIsNone(second["next_offset"])
+        self.assertGreater(first["visits"][0]["arrived_at"], second["visits"][0]["arrived_at"])
+        self.assertEqual(first["visits"][0]["observation_count"], 1)
+        self.assertTrue(self.store.delete(TAG, self.start + 4000))
+        self.assertEqual(self.store.history(TAG, 0)["visits"], [])
+
+    def test_v1_migration_retains_data(self):
+        import sqlite3
+        old_path = Path(self.temp.name) / "old.db"
+        with sqlite3.connect(old_path) as db:
+            db.executescript("""
+                CREATE TABLE chickens (tag TEXT PRIMARY KEY, name TEXT NOT NULL);
+                CREATE TABLE sightings (
+                  event_id TEXT PRIMARY KEY, tag TEXT NOT NULL REFERENCES chickens(tag) ON DELETE CASCADE,
+                  reader TEXT NOT NULL, bay TEXT NOT NULL, observed_at INTEGER NOT NULL);
+                PRAGMA user_version=1;
+            """)
+            db.execute("INSERT INTO chickens VALUES (?,?)", (TAG, "Old name"))
+            db.execute("INSERT INTO sightings VALUES (?,?,?,?,?)", ("old_1", TAG, "old", "bay_1", self.start))
+        migrated = Store(old_path, "Australia/Melbourne")
+        migrated.initialize()
+        migrated.initialize()
+        row = migrated.snapshot(self.start)[0]
+        self.assertEqual((row["tag"], row["name"], row["printed_tag"], row["scans"]),
+                         (TAG, "Old name", "", 1))
+        migrated.edit(TAG, "New name", "A42")
+        self.assertEqual(migrated.snapshot(self.start)[0]["printed_tag"], "A42")
+
     def test_deduplicated_visits_and_midnight(self):
         self.assertTrue(self.scan(0))
         self.assertFalse(self.scan(0))

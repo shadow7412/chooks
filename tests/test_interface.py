@@ -1,0 +1,70 @@
+"""Exercise actual HA websocket decorators and resource lifecycle."""
+import asyncio
+from types import SimpleNamespace
+from unittest import IsolatedAsyncioTestCase, skipIf
+from unittest.mock import AsyncMock, Mock, patch
+
+try:
+    import homeassistant
+except ImportError:
+    interface = None
+else:
+    from homeassistant.exceptions import Unauthorized
+    from custom_components.chooks import interface
+
+TAG = "999_000000000001"
+
+@skipIf(interface is None, "HA needed for interface tests")
+class InterfaceTests(IsolatedAsyncioTestCase):
+    async def test_resource_registration_and_removal(self):
+        rows = []
+        async def create(data):
+            rows.append({"id": "card", "url": data["url"], "type": data["res_type"]})
+        async def remove(item_id):
+            rows[:] = [item for item in rows if item["id"] != item_id]
+        resources = SimpleNamespace(async_get_info=AsyncMock(), async_items=lambda: rows,
+                                    async_create_item=AsyncMock(side_effect=create),
+                                    async_update_item=AsyncMock(), async_delete_item=AsyncMock(side_effect=remove))
+        hass = SimpleNamespace(data={interface.LOVELACE_DATA: SimpleNamespace(resource_mode=interface.MODE_STORAGE, resources=resources)},
+                               http=SimpleNamespace(async_register_static_paths=AsyncMock()),
+                               async_add_executor_job=asyncio.to_thread)
+        with patch.object(interface.websocket_api, "async_register_command") as register, \
+             patch.object(interface.panel_custom, "async_register_panel", new_callable=AsyncMock) as panel, \
+             patch.object(interface.frontend, "async_remove_panel") as remove_panel:
+            await interface.async_setup_interface(hass)
+            self.assertEqual(register.call_count, 5)
+            self.assertEqual(len(rows), 1)
+            self.assertTrue(panel.call_args.kwargs["require_admin"])
+            self.assertTrue(rows[0]["url"].startswith(interface.CARD+"?v="))
+            await interface.async_remove_interface(hass)
+            self.assertEqual(rows, [])
+            remove_panel.assert_called_once_with(hass, interface.PANEL_PATH)
+            await interface.async_setup_interface(hass)
+            self.assertEqual(hass.http.async_register_static_paths.await_count, 1)
+            self.assertEqual(register.call_count, 5)
+
+    async def test_admin_commands_reject_regular_user(self):
+        connection = Mock(user=SimpleNamespace(is_admin=False))
+        for command in (interface.edit, interface.delete, interface.history):
+            with self.subTest(command=command.__name__), self.assertRaises(Unauthorized):
+                command(Mock(), connection, {"id": 1, "tag": TAG, "confirm": TAG})
+        connection.send_result.assert_not_called()
+
+    async def test_confirmed_admin_edit_delete(self):
+        tasks = []
+        def schedule(coro, *_args, **_kwargs):
+            tasks.append(asyncio.create_task(coro))
+        registry = SimpleNamespace(closed=False, edit=AsyncMock(return_value=True),
+                                   delete=AsyncMock(return_value=True))
+        hass = SimpleNamespace(data={"chooks": registry}, async_create_background_task=schedule)
+        connection = Mock(user=SimpleNamespace(is_admin=True))
+        interface.edit(hass, connection, {"id": 1, "tag":TAG, "name":"Hen", "printed_tag":"12"})
+        await tasks.pop()
+        registry.edit.assert_awaited_once_with(TAG,"Hen","12")
+        interface.delete(hass, connection, {"id": 2,"tag":TAG,"confirm":"wrong"})
+        await tasks.pop()
+        registry.delete.assert_not_awaited()
+        interface.delete(hass, connection, {"id": 3,"tag":TAG,"confirm":TAG})
+        await tasks.pop()
+        registry.delete.assert_awaited_once_with(TAG)
+        self.assertEqual(connection.send_result.call_count, 2)

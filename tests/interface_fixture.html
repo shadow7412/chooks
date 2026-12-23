@@ -1,0 +1,31 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chooks interface fixture</title>
+<style>
+:root{--primary-text-color:#eee;--secondary-text-color:#aaa;--primary-color:#bfa3ff;--divider-color:#46404e;--secondary-background-color:#23202c;--card-background-color:#191620;--success-color:#69ca90;--warning-color:#f2bc56;--error-color:#f18080}
+body{margin:0;background:#100e16;color:#eee;font:16px system-ui}ha-card{border:1px solid var(--divider-color);background:var(--card-background-color);border-radius:14px}#card{max-width:430px;margin:20px auto}
+</style>
+<div id="card"></div><div id="panel"></div>
+<script type="module">
+import "../custom_components/chooks/www/attendance.js";
+import "../custom_components/chooks/www/manage.js";
+const now = Date.now();
+const rows = [
+ {tag:"999_000000000001",name:"Hen Solo",printed_tag:"A17",status:"green",attendance:96,scans:23,last_bay:"Bay 1",last_seen:new Date(now-3600000).toISOString()},
+ {tag:"999_000000000002",name:"Leia",printed_tag:"B29",status:"yellow",attendance:73,scans:15,last_bay:"Bay 2",last_seen:new Date(now-90000000).toISOString()},
+ {tag:"999_000000000003",name:"Chewbecca",printed_tag:"C11",status:"red",attendance:49,scans:8,last_bay:"Bay 1",last_seen:new Date(now-8*86400000).toISOString()}
+];
+const listeners = new Set();
+const update=()=>listeners.forEach(fn=>fn({}));
+const hass={user:{is_admin:true},connection:{async subscribeMessage(fn){listeners.add(fn);return ()=>listeners.delete(fn);}},
+ async callWS(msg){
+   if(msg.type==="chooks/snapshot")return structuredClone(rows);
+   if(msg.type==="chooks/history")return {visits:[{bay:"Bay 1",arrived_at:new Date(now-3600000).toISOString(),last_detected_at:new Date(now-3500000).toISOString(),observation_count:8}],next_offset:null};
+   if(msg.type==="chooks/edit"){const row=rows.find(r=>r.tag===msg.tag);row.name=msg.name;row.printed_tag=msg.printed_tag;update();return;}
+   if(msg.type==="chooks/delete"){if(msg.confirm!==msg.tag)throw Error("Confirm RFID");rows.splice(rows.findIndex(r=>r.tag===msg.tag),1);update();return;}
+   throw Error("Unknown command");
+ }};
+const card=document.createElement("chooks-attendance");card.hass=hass;card.setConfig({});document.querySelector("#card").append(card);
+const panel=document.createElement("chooks-manage");panel.hass=hass;document.querySelector("#panel").append(panel);
+card.shadowRoot.addEventListener("click",e=>{if(e.target.closest("a.manage")){e.preventDefault();panel.scrollIntoView({behavior:"smooth"});}})
+</script>

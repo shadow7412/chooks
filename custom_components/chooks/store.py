@@ -60,11 +60,11 @@ class Store:
         with self.connection() as db:
             db.execute("PRAGMA journal_mode=DELETE")
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 1:
+            if version > 2:
                 raise RuntimeError("Unsupported Chooks database version")
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS chickens (
-                    tag TEXT PRIMARY KEY, name TEXT NOT NULL
+                    tag TEXT PRIMARY KEY, name TEXT NOT NULL, printed_tag TEXT NOT NULL DEFAULT ''
                 );
                 CREATE TABLE IF NOT EXISTS sightings (
                     event_id TEXT PRIMARY KEY,
@@ -89,8 +89,10 @@ class Store:
                     SELECT tag,bay,visit_no,MIN(observed_at) AS arrived_at,MAX(observed_at) AS last_detected_at,
                            COUNT(*) AS observation_count
                     FROM numbered GROUP BY tag,bay,visit_no;
-                PRAGMA user_version=1;
             """)
+            if "printed_tag" not in {row[1] for row in db.execute("PRAGMA table_info(chickens)")}:
+                db.execute("ALTER TABLE chickens ADD COLUMN printed_tag TEXT NOT NULL DEFAULT ''")
+            db.execute("PRAGMA user_version=2")
 
     def day(self, timestamp):
         return datetime.fromtimestamp(timestamp, self.zone).date()
@@ -103,7 +105,7 @@ class Store:
                 return False
             if db.execute("SELECT 1 FROM sightings WHERE event_id=?", (scan.event_id,)).fetchone():
                 return False
-            db.execute("INSERT OR IGNORE INTO chickens VALUES (?, ?)", (scan.tag, scan.tag))
+            db.execute("INSERT OR IGNORE INTO chickens(tag, name) VALUES (?, ?)", (scan.tag, scan.tag))
             result = db.execute("INSERT OR IGNORE INTO sightings VALUES (?, ?, ?, ?, ?)",
                                 (scan.event_id, scan.tag, scan.reader, scan.bay, scan.timestamp))
             return result.rowcount == 1
@@ -115,6 +117,34 @@ class Store:
         with self.connection() as db:
             return db.execute("UPDATE chickens SET name=? WHERE tag=?", (name, tag)).rowcount == 1
 
+    def edit(self, tag, name, printed_tag):
+        """Update display fields without changing the immutable scanned RFID."""
+        name = name.strip() or tag
+        if len(name) > 64:
+            raise ValueError("Name must be at most 64 characters")
+        with self.connection() as db:
+            return db.execute(
+                "UPDATE chickens SET name=?, printed_tag=? WHERE tag=?",
+                (name, printed_tag.strip(), tag),
+            ).rowcount == 1
+
+    def history(self, tag, offset):
+        """Return one screen-sized page of derived visits, newest first."""
+        page_size = 50
+        with self.connection() as db:
+            rows = db.execute(
+                """SELECT bay, arrived_at, last_detected_at, observation_count
+                   FROM visits WHERE tag=?
+                   ORDER BY arrived_at DESC, bay, visit_no DESC LIMIT ? OFFSET ?""",
+                (tag, page_size + 1, offset),
+            ).fetchall()
+        return {
+            "visits": [{**dict(row), "arrived_at": iso(row["arrived_at"]),
+                        "last_detected_at": iso(row["last_detected_at"])}
+                       for row in rows[:page_size]],
+            "next_offset": offset + page_size if len(rows) > page_size else None,
+        }
+
     def delete(self, tag, now):
         with self.connection() as db:
             if not db.execute("DELETE FROM chickens WHERE tag=?", (tag,)).rowcount:
@@ -125,7 +155,7 @@ class Store:
     def snapshot(self, now, tag=None):
         """Derive attendance and visits from actual timestamps, including late deliveries."""
         with self.connection() as db:
-            tags = db.execute("SELECT tag,name FROM chickens WHERE (? IS NULL OR tag=?) ORDER BY tag", (tag, tag)).fetchall()
+            tags = db.execute("SELECT tag,name,printed_tag FROM chickens WHERE (? IS NULL OR tag=?) ORDER BY tag", (tag, tag)).fetchall()
             result = []
             for hen in tags:
                 key = hen["tag"]
@@ -147,7 +177,7 @@ class Store:
                 bay = db.execute("SELECT bay FROM sightings WHERE tag=? ORDER BY observed_at DESC,event_id DESC LIMIT 1", (key,)).fetchone()[0]
                 elapsed = max(1, (self.day(now) - self.day(first)).days + 1)
                 age = max(0, now - last)
-                result.append({"tag": key, "name": hen["name"], "first_seen": iso(first),
+                result.append({"tag": key, "name": hen["name"], "printed_tag": hen["printed_tag"], "first_seen": iso(first),
                                "last_seen": iso(last), "scans": visits, "last_bay": bay,
                                "days_seen": stats["days_seen"], "days_elapsed": elapsed,
                                "attendance": round(min(100, 100 * stats["days_seen"] / elapsed), 1),
