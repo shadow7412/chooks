@@ -1,1 +1,1 @@
-{"config":{"step":{"user":{"title":"Chooks","description":"Use Home Assistant's configured MQTT broker to receive RFID detections and store chicken history locally."}},"abort":{"already_configured":"Chooks is already configured."}}}
+{"config":{"step":{"user":{"title":"Chooks","description":"Receive RFID detections via the native ESPHome API and store chicken history locally."}},"abort":{"already_configured":"Chooks is already configured."}}}

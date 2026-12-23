@@ -1,4 +1,4 @@
-"""Set up the single Chooks registry using HA's MQTT connection."""
+"""Set up the single Chooks registry using the native ESPHome API."""
 from homeassistant import config_entries
 
 

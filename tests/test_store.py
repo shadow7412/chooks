@@ -3,8 +3,6 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 from custom_components.chooks.store import Store, Scan
-from custom_components.chooks.discovery import config_messages, state_messages, removal_messages
-import json
 
 TAG = "999_000000000001"
 
@@ -123,19 +121,6 @@ class StoreTests(unittest.TestCase):
         self.scan(0)
         self.assertFalse(self.scan(1, seq=0, tag="999_000000000002"))
         self.assertEqual(len(self.store.snapshot(self.start + 1)), 1)
-
-    def test_discovery_alias_keeps_ids_and_deletion_clears_every_topic(self):
-        self.scan(0)
-        a = dict(config_messages(self.snapshot()))
-        self.store.rename(TAG, "Hen Solo")
-        hen = self.snapshot()
-        b = dict(config_messages(hen))
-        self.assertEqual(a.keys(), b.keys())
-        for topic in a:
-            self.assertEqual(json.loads(a[topic])["unique_id"], json.loads(b[topic])["unique_id"])
-            self.assertEqual(json.loads(a[topic])["default_entity_id"], json.loads(b[topic])["default_entity_id"])
-            self.assertTrue(json.loads(b[topic])["name"].startswith("Hen Solo"))
-        self.assertEqual(set(dict(removal_messages(TAG))), set(b) | set(dict(state_messages(hen))))
 
     def test_invalid_payload(self):
         data = {"event_id":"r_abc", "tag":TAG,"bay":"bay_1","timestamp":self.start}

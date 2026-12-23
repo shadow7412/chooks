@@ -2,13 +2,9 @@
 # Do not add this package itself as an ESPHome device.
 substitutions:
   # Set a unique positive integer bay_number in each reader YAML.
-  # Hostnames use DNS-safe hyphens; MQTT identity uses underscores.
+  # Hostnames use DNS-safe hyphens; reader identity uses underscores.
   friendly_name: "Chooks Bay ${bay_number}"
   use_address: "chooks-bay-${bay_number}.local"
-
-  # Credentials and broker address are supplied by each reader YAML.
-  # Remote Git packages cannot directly reference local !secret entries.
-  mqtt_port: "1883"
 
   # ESP32 hardware and reader serial settings
   board: esp32dev
@@ -72,27 +68,6 @@ wifi:
   password: ${wifi_password}
   use_address: ${use_address}
   reboot_timeout: ${disconnect_reboot_timeout}
-
-mqtt:
-  id: broker
-  broker: ${mqtt_broker}
-  port: ${mqtt_port}
-  username: ${mqtt_username}
-  password: ${mqtt_password}
-  discovery: false
-  log_topic: null
-  reboot_timeout: ${disconnect_reboot_timeout}
-  on_message:
-    - topic: chooks/readers/chooks_bay_${bay_number}/ack
-      qos: 1
-      then:
-        - lambda: |-
-            auto &queue = id(pending_scans);
-            if (!queue.empty() &&
-                x == "chooks_bay_${bay_number}_" + id(boot_nonce) + "_" + std::to_string(std::get<2>(queue.front()))) {
-              queue.pop_front();
-              id(waiting_ack) = false;
-            }
 
 time:
   - platform: sntp
@@ -162,22 +137,47 @@ button:
 interval:
   - interval: ${queue_poll_interval}
     then:
-      - lambda: |-
-          auto &queue = id(pending_scans);
-          if (!id(broker).is_connected() || queue.empty()) return;
-          uint32_t now = millis();
-          if (id(waiting_ack) && now - id(last_send) < ${ack_retry_ms}UL) return;
-          id(waiting_ack) = true;
-          id(last_send) = now;
-          const auto &[tag, timestamp, sequence] = queue.front();
-          std::string event = "chooks_bay_${bay_number}_" + id(boot_nonce) + "_" + std::to_string(sequence);
-          std::string payload = json::build_json([&](JsonObject root) {
-            root["event_id"] = event;
-            root["tag"] = tag.data();
-            root["bay"] = "bay_${bay_number}";
-            root["timestamp"] = timestamp;
-          });
-          id(broker).publish("chooks/readers/chooks_bay_${bay_number}/scan", payload, 1, false);
+      - if:
+          condition:
+            and:
+              - api.connected:
+                  state_subscription_only: true
+              - lambda: |-
+                  return !id(pending_scans).empty() &&
+                    (!id(waiting_ack) || millis() - id(last_send) >= ${ack_retry_ms}UL);
+          then:
+            - lambda: |-
+                id(waiting_ack) = true;
+                id(last_send) = millis();
+            - homeassistant.action:
+                action: chooks.record_visit
+                data:
+                  reader: chooks_bay_${bay_number}
+                  bay: bay_${bay_number}
+                data_template:
+                  event_id: "{{ scan_event }}"
+                  tag: "rfid:{{ scan_tag }}"
+                  timestamp: "{{ scan_time }}"
+                variables:
+                  scan_event: !lambda |-
+                    return "chooks_bay_${bay_number}_" + id(boot_nonce) + "_" + std::to_string(std::get<2>(id(pending_scans).front()));
+                  scan_tag: !lambda 'return std::string(std::get<0>(id(pending_scans).front()).data());'
+                  scan_time: !lambda 'return std::to_string(std::get<1>(id(pending_scans).front()));'
+                capture_response: true
+                on_success:
+                  - lambda: |-
+                      auto &queue = id(pending_scans);
+                      if (queue.empty()) return;
+                      auto expected = "chooks_bay_${bay_number}_" + id(boot_nonce) + "_" + std::to_string(std::get<2>(queue.front()));
+                      const char *ack = response["response"]["event_id"];
+                      if (ack && expected == ack) {
+                        queue.pop_front();
+                        id(waiting_ack) = false;
+                      }
+                on_error:
+                  - logger.log:
+                      level: WARN
+                      format: "Visit not acknowledged; will retry"
 
 uart:
   id: rfid_uart

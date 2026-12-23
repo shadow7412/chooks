@@ -1,0 +1,27 @@
+record_visit:
+  name: Record RFID visit
+  description: Record a scanner observation and return its event ID after durable storage.
+  fields:
+    event_id:
+      required: true
+      selector:
+        text:
+    tag:
+      required: true
+      selector:
+        text:
+    reader:
+      required: true
+      selector:
+        text:
+    bay:
+      required: true
+      selector:
+        text:
+    timestamp:
+      required: true
+      selector:
+        number:
+          mode: box
+          min: 0
+          max: 4294967295
