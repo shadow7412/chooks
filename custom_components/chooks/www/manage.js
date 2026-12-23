@@ -19,6 +19,8 @@ class ChooksManage extends RegistryElement {
       label { display:block;margin:14px 0 5px; font-weight:600; }
       input { width:100%;padding:12px;background:var(--secondary-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:8px;font:inherit; }
       .actions { display:flex;gap:8px;flex-wrap:wrap;margin-top:14px; }
+      .save { background:var(--primary-color); border-color:var(--primary-color); color:var(--md-sys-color-on-primary,var(--mdc-theme-on-primary,var(--text-primary-color,#fff))); }
+      .save:hover:not(:disabled) { background:var(--primary-color); filter:brightness(.94); }
       .danger { color:var(--error-color,#db4545); }
       .stats { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:18px 0; }
       .stats div { background:var(--secondary-background-color);padding:12px;border-radius:9px;overflow-wrap:anywhere; }
@@ -223,7 +225,7 @@ class ChooksManage extends RegistryElement {
   }
   details(hen) {
     const disabled=this.busy?' disabled':'';
-    return '<h2>'+esc(hen.name)+'</h2><div class="muted rfid">RFID · '+esc(hen.tag)+'</div><form id="edit"><label for="name">Name</label><input id="name" maxlength="64" value="'+esc(hen.name)+'"'+disabled+'><label for="printed">Printed tag</label><input id="printed" value="'+esc(hen.printed_tag||"")+'" placeholder="Optional printed identifier"'+disabled+'><div class="actions"><button type="submit"'+disabled+'>Save</button><button type="button" id="cancel"'+disabled+'>Cancel</button><button type="button" id="retire"'+disabled+'>Retire chicken</button><button type="button" class="danger" id="delete"'+disabled+'>Delete permanently</button></div></form>'+
+    return '<h2>'+esc(hen.name)+'</h2><div class="muted rfid">RFID · '+esc(hen.tag)+'</div><form id="edit"><label for="name">Name</label><input id="name" maxlength="64" value="'+esc(hen.name)+'"'+disabled+'><label for="printed">Printed tag</label><input id="printed" value="'+esc(hen.printed_tag||"")+'" placeholder="Optional printed identifier"'+disabled+'><div class="actions"><button type="submit" class="save"'+disabled+'>Save</button><button type="button" id="cancel"'+disabled+'>Cancel</button><button type="button" id="retire"'+disabled+'>Retire chicken</button><button type="button" class="danger" id="delete"'+disabled+'>Delete permanently</button></div></form>'+
       '<div class="stats"><div class="muted">Attendance '+attendance(hen)+'</div><div class="muted">Visits<strong>'+esc(hen.scans)+'</strong></div><div class="muted">Last seen<strong>'+esc(time(hen.last_seen))+'</strong></div><div class="muted">Last bay<strong>'+esc(hen.last_bay)+'</strong></div></div><h2>Visit history</h2>'+
       (this.visits.length?this.visits.map(v=>'<div class="visit"><span><strong>'+esc(time(v.arrived_at))+'</strong><br><span class="muted">Last detected: '+esc(time(v.last_detected_at))+'</span></span><span>'+esc(v.bay)+'<br><span class="muted">'+esc(v.observation_count)+' observations · '+esc(v.source||'physical')+'</span></span></div>').join(""):'<p class="empty">No visits loaded.</p>')+
       (this.nextOffset!==null?'<button id="more">Load more visits</button>':'');
