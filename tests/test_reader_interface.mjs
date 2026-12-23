@@ -108,7 +108,7 @@ assert.equal(card.shadowRoot.querySelectorAll(".hen,[role=meter],.chicken-icon.g
 assert.equal(card.shadowRoot.querySelectorAll(".empty-state .chicken-icon.muted").length,1);
 assert.equal(card.shadowRoot.querySelectorAll(".empty-state .question-mark").length,1);
 assert.equal(card.shadowRoot.querySelector(".empty-state .chicken-icon").getAttribute("aria-hidden"),"true");
-assert.equal(card.shadowRoot.querySelector(".empty-state").lastElementChild.tagName.toLowerCase(),"svg");
+assert.equal(card.shadowRoot.querySelector(".empty-state").firstElementChild.tagName.toLowerCase(),"svg");
 assert.match(card.shadowRoot.innerHTML,/No chickens registered. Scan a tag to get started./);
 assert.equal(card.shadowRoot.querySelector("a.manage").getAttribute("href"),"/chooks");
 console.log("Reader controls, delayed ACK, chicken icons, hidden Manage link and empty attendance state pass");
