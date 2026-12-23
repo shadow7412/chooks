@@ -25,3 +25,12 @@ record_visit:
           mode: box
           min: 0
           max: 4294967295
+    source:
+      name: Scan source
+      description: Physical RFID, diagnostic emulation, or deliberately recorded emulation.
+      selector:
+        select:
+          options:
+            - physical
+            - diagnostic
+            - emulated

@@ -16,11 +16,27 @@ const rows = [
  {id:3,tag:"999_000000000003",name:"Chewbecca",printed_tag:"C11",status:"red",attendance:49,scans:8,last_bay:"Bay 1",last_seen:new Date(now-8*86400000).toISOString()}
 ];
 const retired=[];
+const firmware={target:"0.2.0b4",current:"0.2.0b3",auto:false,status:"idle",message:"Ready to update",eligible:true};
+const emulations=new Map();
+window.fixtureCalls=[];
 const listeners = new Set();
 const update=()=>listeners.forEach(fn=>fn({}));
 const hass={user:{is_admin:true},connection:{async subscribeMessage(fn){listeners.add(fn);return ()=>listeners.delete(fn);}},
  async callWS(msg){
-   if(msg.type==="chooks/readers")return [{id:"fixture",bay:1,name:"Chooks Bay 1",online:true,allow_actions:true,diagnostics:{signal:-42,pending:0,frequency:134.2,uptime:120},actions:{measure:"button.fixture"}}];
+   window.fixtureCalls.push(structuredClone(msg));
+   if(msg.type==="chooks/readers")return [{id:"fixture",bay:1,name:"Chooks Bay 1",online:true,allow_actions:true,diagnostics:{signal:-42,pending:0,frequency:134.2,uptime:120},actions:{measure:"button.fixture",emulate:"esphome.chooks_bay_1_chooks_emulate_scan"},firmware:{...firmware}}];
+   if(msg.type==="chooks/reader_update"){
+     if(Object.hasOwn(msg,"auto"))firmware.auto=msg.auto;
+     if(msg.update){firmware.status="compiling";firmware.message="Compiling matching release";firmware.eligible=false;}
+     return;
+   }
+   if(msg.type==="chooks/emulate"){
+     const event_id="chooks_bay_1_emulated_"+(emulations.size+1).toString(16).padStart(32,"0");
+     if(msg.record){rows.push({id:rows.length+1,tag:msg.tag,name:msg.tag,printed_tag:"",status:"green",attendance:100,scans:1,last_bay:"bay_1",last_seen:new Date().toISOString()});update();}
+     emulations.set(event_id,msg.record?"emulated visit recorded":"diagnostic acknowledged");
+     return {event_id,status:"Queued; awaiting acknowledgment"};
+   }
+   if(msg.type==="chooks/emulation_status")return {status:emulations.get(msg.event_id)};
    if(msg.type==="chooks/report"){
      if(msg.export)return {csv:"Event,Chicken\nVisit,Hen Solo\n"};
      return msg.kind==="events"?{columns:["Event","Arrival","Chicken"],rows:[["Visit","2026-12-23","Hen Solo"]],next_offset:null}:{columns:["Chicken","RFID","Printed tag","Chicken ID","Retired","2026-12-23","Days seen","Visits"],rows:[["Hen Solo","999_000000000001","A17",1,"",2,1,2]],next_offset:null};

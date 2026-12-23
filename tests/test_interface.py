@@ -32,7 +32,7 @@ class InterfaceTests(IsolatedAsyncioTestCase):
              patch.object(interface.panel_custom, "async_register_panel", new_callable=AsyncMock) as panel, \
              patch.object(interface.frontend, "async_remove_panel") as remove_panel:
             await interface.async_setup_interface(hass)
-            self.assertEqual(register.call_count, 9)
+            self.assertEqual(register.call_count, 12)
             self.assertEqual(len(rows), 1)
             self.assertTrue(panel.call_args.kwargs["require_admin"])
             self.assertTrue(rows[0]["url"].startswith(interface.CARD+"?v="))
@@ -41,11 +41,11 @@ class InterfaceTests(IsolatedAsyncioTestCase):
             remove_panel.assert_called_once_with(hass, interface.PANEL_PATH)
             await interface.async_setup_interface(hass)
             self.assertEqual(hass.http.async_register_static_paths.await_count, 1)
-            self.assertEqual(register.call_count, 9)
+            self.assertEqual(register.call_count, 12)
 
     async def test_admin_commands_reject_regular_user(self):
         connection = Mock(user=SimpleNamespace(is_admin=False))
-        for command in (interface.edit, interface.delete, interface.retire, interface.retired, interface.history, interface.report, interface.readers):
+        for command in (interface.edit, interface.delete, interface.retire, interface.retired, interface.history, interface.report, interface.readers, interface.reader_update, interface.emulate, interface.emulation_status):
             with self.subTest(command=command.__name__), self.assertRaises(Unauthorized):
                 command(Mock(), connection, {"id": 1, "tag": TAG, "confirm": TAG})
         connection.send_result.assert_not_called()
@@ -68,3 +68,28 @@ class InterfaceTests(IsolatedAsyncioTestCase):
         await tasks.pop()
         registry.delete.assert_awaited_once_with(1)
         self.assertEqual(connection.send_result.call_count, 2)
+
+
+    async def test_emulation_requires_online_reader_and_matching_response(self):
+        tasks=[]
+        def schedule(coro,*_args,**_kwargs):
+            tasks.append(asyncio.create_task(coro))
+        async def reply(domain, service, data, **kwargs):
+            self.assertEqual((domain,service),("esphome","chooks_bay_1_chooks_emulate_scan"))
+            self.assertEqual(data["tag"],TAG)
+            self.assertFalse(data["record"])
+            return {"queued":True,"event_id":"chooks_bay_1_emulated_"+data["request_id"]}
+        hass=SimpleNamespace(data={"chooks":SimpleNamespace(closed=False)},async_create_background_task=schedule,
+                             services=SimpleNamespace(async_call=AsyncMock(side_effect=reply)))
+        connection=Mock(user=SimpleNamespace(is_admin=True))
+        reader={"id":"reader","bay":1,"online":True,"allow_actions":True,
+                "actions":{"emulate":"chooks_bay_1_chooks_emulate_scan"}}
+        with patch.object(interface,"discover_readers",return_value=[reader]):
+            interface.emulate(hass,connection,{"id":1,"reader_id":"reader","tag":TAG,"record":False})
+            await tasks.pop()
+            self.assertEqual(connection.send_result.call_args.args[1]["status"],"Queued; awaiting acknowledgment")
+            reader["online"]=False
+            interface.emulate(hass,connection,{"id":2,"reader_id":"reader","tag":TAG,"record":False})
+            await tasks.pop()
+            connection.send_error.assert_called_once()
+            self.assertEqual(hass.services.async_call.await_count,1)

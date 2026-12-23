@@ -22,6 +22,7 @@ class Scan:
     reader: str
     bay: str
     timestamp: int
+    source: str = "physical"
 
     @classmethod
     def parse(cls, data, reader, now):
@@ -37,7 +38,12 @@ class Scan:
         timestamp = data.get("timestamp")
         if type(timestamp) is not int or not 1577836800 <= timestamp <= now + 300:
             raise ValueError("Invalid UTC timestamp")
-        return cls(event_id, tag, reader, bay, timestamp)
+        source = data.get("source", "physical")
+        if source not in ("physical", "diagnostic", "emulated"):
+            raise ValueError("Invalid scan source")
+        if source != "physical" and not re.fullmatch(re.escape(reader) + r"_emulated_[0-9a-f]{32}", event_id):
+            raise ValueError("Invalid emulation event ID")
+        return cls(event_id, tag, reader, bay, timestamp, source)
 
 
 class Store:
@@ -62,7 +68,7 @@ class Store:
         with self.connection() as db:
             db.execute("PRAGMA journal_mode=DELETE")
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 3:
+            if version > 4:
                 raise RuntimeError("Unsupported Chooks database version")
             # v3 stores the lifetime identity separately from the reassignable tag.
             # Preserve SQLite history if present; no MQTT/Recorder data migration.
@@ -82,7 +88,8 @@ class Store:
             db.execute("CREATE UNIQUE INDEX IF NOT EXISTS active_tag ON chickens(tag) WHERE retired_at IS NULL")
             db.execute("""CREATE TABLE IF NOT EXISTS sightings (
                 event_id TEXT PRIMARY KEY, chicken_id INTEGER NOT NULL REFERENCES chickens(id),
-                reader TEXT NOT NULL, bay TEXT NOT NULL, observed_at INTEGER NOT NULL
+                reader TEXT NOT NULL, bay TEXT NOT NULL, observed_at INTEGER NOT NULL,
+                source TEXT NOT NULL DEFAULT 'physical'
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS sightings_chicken_time ON sightings(chicken_id, observed_at)")
             db.execute("CREATE INDEX IF NOT EXISTS sightings_chicken_bay_time ON sightings(chicken_id, bay, observed_at)")
@@ -95,9 +102,17 @@ class Store:
                     FROM old_sightings s JOIN chickens c ON c.tag=s.tag""")
                 db.execute("DROP TABLE old_sightings")
                 db.execute("DROP TABLE old_chickens")
+            if version == 3:
+                db.execute("ALTER TABLE sightings ADD COLUMN source TEXT NOT NULL DEFAULT 'physical'")
+            db.execute("""CREATE TABLE IF NOT EXISTS diagnostics (
+                event_id TEXT PRIMARY KEY, tag TEXT NOT NULL, reader TEXT NOT NULL,
+                bay TEXT NOT NULL, observed_at INTEGER NOT NULL
+            )""")
+            if version < 4:
+                db.execute("DROP VIEW IF EXISTS visits")
             db.execute("""CREATE VIEW IF NOT EXISTS visits AS
                 WITH lagged AS (
-                    SELECT chicken_id,bay,observed_at,event_id,
+                    SELECT chicken_id,bay,observed_at,event_id,source,
                            LAG(observed_at) OVER (PARTITION BY chicken_id,bay ORDER BY observed_at,event_id) AS previous
                     FROM sightings
                 ), numbered AS (
@@ -106,10 +121,11 @@ class Store:
                     FROM lagged
                 )
                 SELECT chicken_id,bay,visit_no,MIN(observed_at) arrived_at,
-                       MAX(observed_at) last_detected_at,COUNT(*) observation_count
+                       MAX(observed_at) last_detected_at,COUNT(*) observation_count,
+                       GROUP_CONCAT(DISTINCT source) source
                 FROM numbered GROUP BY chicken_id,bay,visit_no
             """)
-            db.execute("PRAGMA user_version=3")
+            db.execute("PRAGMA user_version=4")
 
     def day(self, timestamp):
         return datetime.fromtimestamp(timestamp, self.zone).date()
@@ -117,16 +133,31 @@ class Store:
     def record(self, scan):
         """Bind an observation to the current chicken, never a retired identity."""
         with self.connection() as db:
-            cutoff = db.execute("SELECT deleted_at FROM deleted WHERE tag=?", (scan.tag,)).fetchone()
-            if cutoff and scan.timestamp <= cutoff[0]:
+            if db.execute("SELECT 1 FROM diagnostics WHERE event_id=?", (scan.event_id,)).fetchone():
                 return False
             if db.execute("SELECT 1 FROM sightings WHERE event_id=?", (scan.event_id,)).fetchone():
+                return False
+            if scan.source == "diagnostic":
+                # Diagnostic acknowledgment is durable but never touches flock or attendance.
+                db.execute("INSERT OR IGNORE INTO diagnostics VALUES (?,?,?,?,?)",
+                           (scan.event_id, scan.tag, scan.reader, scan.bay, scan.timestamp))
+                return False
+            cutoff = db.execute("SELECT deleted_at FROM deleted WHERE tag=?", (scan.tag,)).fetchone()
+            if cutoff and scan.timestamp <= cutoff[0]:
                 return False
             current = db.execute("SELECT id FROM chickens WHERE tag=? AND retired_at IS NULL", (scan.tag,)).fetchone()
             chicken_id = current[0] if current else db.execute(
                 "INSERT INTO chickens(tag,name) VALUES (?,?)", (scan.tag,scan.tag)).lastrowid
-            return db.execute("INSERT INTO sightings VALUES (?, ?, ?, ?, ?)",
-                              (scan.event_id,chicken_id,scan.reader,scan.bay,scan.timestamp)).rowcount == 1
+            return db.execute("INSERT INTO sightings(event_id,chicken_id,reader,bay,observed_at,source) VALUES (?, ?, ?, ?, ?, ?)",
+                              (scan.event_id,chicken_id,scan.reader,scan.bay,scan.timestamp,scan.source)).rowcount == 1
+
+    def emulation_status(self, event_id):
+        with self.connection() as db:
+            if db.execute("SELECT 1 FROM diagnostics WHERE event_id=?", (event_id,)).fetchone():
+                return "diagnostic acknowledged"
+            if db.execute("SELECT 1 FROM sightings WHERE event_id=? AND source='emulated'", (event_id,)).fetchone():
+                return "emulated visit recorded"
+        return None
 
     def rename(self, tag, name):
         name = name.strip() or tag
@@ -151,7 +182,7 @@ class Store:
         page_size = 50
         with self.connection() as db:
             rows = db.execute(
-                """SELECT bay, arrived_at, last_detected_at, observation_count
+                """SELECT bay, arrived_at, last_detected_at, observation_count, source
                    FROM visits WHERE chicken_id=(SELECT id FROM chickens WHERE tag=? AND retired_at IS NULL)
                    ORDER BY arrived_at DESC, bay, visit_no DESC LIMIT ? OFFSET ?""",
                 (tag, page_size + 1, offset),
@@ -231,18 +262,18 @@ class Store:
             if kind == "events":
                 query = """
                     SELECT c.name,c.printed_tag,c.tag,v.bay,v.arrived_at,
-                           v.last_detected_at,v.observation_count,c.id,c.retired_at
+                           v.last_detected_at,v.observation_count,c.id,c.retired_at,v.source
                     FROM visits v JOIN chickens c ON c.id=v.chicken_id
                     WHERE local_day(v.arrived_at) BETWEEN ? AND ?
                     ORDER BY v.arrived_at DESC, v.chicken_id, v.bay, v.visit_no
                 """
-                columns = ["Event", "Arrival", "Last detected", "Chicken", "RFID", "Printed tag", "Bay", "Observations", "Chicken ID", "Retired"]
+                columns = ["Event", "Arrival", "Last detected", "Chicken", "RFID", "Printed tag", "Bay", "Observations", "Chicken ID", "Retired", "Source"]
                 args = [start, end]
                 if offset is not None:
                     query += " LIMIT ? OFFSET ?"
                     args.extend([51, offset])
                 data = [["Visit", iso(r["arrived_at"]), iso(r["last_detected_at"]),
-                         r["name"],r["tag"],r["printed_tag"],r["bay"],r["observation_count"],r["id"],iso(r["retired_at"]) if r["retired_at"] else ""]
+                         r["name"],r["tag"],r["printed_tag"],r["bay"],r["observation_count"],r["id"],iso(r["retired_at"]) if r["retired_at"] else "", r["source"]]
                         for r in db.execute(query, args)]
             else:
                 days = [(first + timedelta(days=i)).isoformat() for i in range((last-first).days+1)]

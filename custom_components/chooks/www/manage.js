@@ -1,6 +1,6 @@
 import { RegistryElement, style, esc, attendance, badge, time } from "./shared.js";
 class ChooksManage extends RegistryElement {
-  constructor() { super(); this.selected = null; this.editing = false; this.visits = []; this.nextOffset = null; this.message = ""; this.problem = ""; this.busy = false; this.tab = "flock"; this.reportKind = "events"; this.reportData = null; this.readerData = null; this.reportBusy = false; }
+  constructor() { super(); this.selected = null; this.editing = false; this.visits = []; this.nextOffset = null; this.message = ""; this.problem = ""; this.busy = false; this.tab = "flock"; this.reportKind = "events"; this.reportData = null; this.readerData = null; this.reportBusy = false; this.readerDraft = {}; this.readerResults = {}; }
   render() {
     if (this.editing && this.shadowRoot.getElementById("edit")) return;
     const rows = this.rows || [];
@@ -50,9 +50,24 @@ class ChooksManage extends RegistryElement {
     const byId = id=>this.shadowRoot.getElementById(id);
     this.shadowRoot.querySelectorAll("button[data-tab]").forEach(button=>button.addEventListener("click",()=>this.selectTab(button.dataset.tab)));
     byId("reader-refresh")?.addEventListener("click",()=>this.loadReaders());
+    this.shadowRoot.querySelectorAll("input[data-auto]").forEach(input=>input.addEventListener("change",()=>this.readerUpdate(input.dataset.auto,{auto:input.checked})));
+    this.shadowRoot.querySelectorAll("button[data-update-reader]").forEach(button=>button.addEventListener("click",()=>{
+      if(window.confirm("Update this reader to the matching Chooks release? It will reboot."))this.readerUpdate(button.dataset.updateReader,{update:true});
+    }));
     this.shadowRoot.querySelectorAll("button[data-measure]").forEach(button=>button.addEventListener("click",async()=>{
       try { await this.hass.callService("button","press",{entity_id:button.dataset.measure}); await this.loadReaders(); }
       catch(err){this.problem=err.message||"Could not measure frequency";this.render();}
+    }));
+    this.shadowRoot.querySelectorAll("form[data-emulate]").forEach(form=>{
+      const id=form.dataset.emulate;
+      const tag=form.querySelector('[name=tag]'), record=form.querySelector('[name=record]');
+      const draft=this.readerDraft[id]||={tag:"",record:false};
+      tag.addEventListener("input",()=>draft.tag=tag.value);
+      record.addEventListener("change",()=>draft.record=record.checked);
+      form.addEventListener("submit",event=>{event.preventDefault();this.emulate(id,draft.tag,draft.record);});
+    });
+    this.shadowRoot.querySelectorAll("button[data-recover-reader]").forEach(button=>button.addEventListener("click",()=>{
+      if(window.confirm("Have you checked Device Builder? Clear the uncertain update only if no job is still active."))this.readerUpdate(button.dataset.recoverReader,{recover:true});
     }));
     byId("report-form")?.addEventListener("submit",e=>{e.preventDefault();this.startDate=byId("start-date").value;this.endDate=byId("end-date").value;this.reportKind=byId("report-kind").value;this.loadReport(0);});
     byId("report-more")?.addEventListener("click",()=>this.loadReport(this.reportData.next_offset));
@@ -63,7 +78,7 @@ class ChooksManage extends RegistryElement {
     byId("name")?.addEventListener("input",()=>this.editing=true);
     byId("printed")?.addEventListener("input",()=>this.editing=true);
     byId("cancel")?.addEventListener("click",()=>{this.editing=false;this.render();});
-    byId("retire")?.addEventListener("click",()=>this.remove(hen));
+    byId("retire")?.addEventListener("click",()=>this.retire(hen));
     byId("delete")?.addEventListener("click",()=>this.permanentDelete(hen));
     this.shadowRoot.querySelectorAll("button[data-delete-id]").forEach(button=>button.addEventListener("click",()=>this.permanentDelete(this.retiredData.find(row=>row.id===Number(button.dataset.deleteId)))));
 
@@ -71,7 +86,7 @@ class ChooksManage extends RegistryElement {
   }
   selectTab(tab) {
     if(this.busy || (this.editing && !window.confirm("Discard unsaved changes?")))return;
-    this.editing=false;this.tab=tab;this.problem="";this.message="";
+    clearTimeout(this.readerTimer);this.editing=false;this.tab=tab;this.problem="";this.message="";
     if(tab==="readers")this.loadReaders();
     else if(tab==="retired")this.loadRetired();
     else if(tab==="reports") {
@@ -105,17 +120,66 @@ class ChooksManage extends RegistryElement {
     }catch(err){this.problem=err.message||"Could not delete chicken";}
     finally{this.busy=false;this.render();}
   }
+  async readerUpdate(id, params) {
+    try { await this.call("chooks/reader_update",{reader_id:id,...params}); await this.loadReaders(); }
+    catch(err){this.problem=err.message||"Could not schedule reader update";this.render();}
+  }
   async loadReaders() {
-    try {this.readerData=await this.call("chooks/readers");this.problem="";}
+    try {
+      this.readerData=await this.call("chooks/readers");
+      for(const row of this.readerData){
+        const result=this.readerResults[row.id];
+        if(result?.event_id&&!result.complete){
+          const actual=await this.call("chooks/emulation_status",{event_id:result.event_id});
+          if(actual.status){result.status=actual.status;result.complete=true;}
+          else if(!row.online)result.status="Reader offline; acknowledgment unverified";
+          else if(Number(row.diagnostics.pending)===0)result.status="Reader queue empty; awaiting durable result or verify failure";
+        }
+      }
+    }
     catch(err){this.problem=err.message||"Could not load readers";}
     this.render();
+    clearTimeout(this.readerTimer);
+    if(this.tab==="readers"&&this.isConnected)this.readerTimer=setTimeout(()=>this.loadReaders(),10000);
+  }
+  async emulate(id, tag, record) {
+    if(this.readerResults[id]?.sending)return;
+    if(record&&!window.confirm("Record this emulated tag as an actual visit? It may register a new chicken and change attendance."))return;
+    this.readerResults[id]={sending:true,status:"Sending scan…"};
+    this.problem="";this.render();
+    try {
+      this.readerResults[id]=await this.call("chooks/emulate",{reader_id:id,tag,record});
+      await this.loadReaders();
+    } catch(err){
+      this.readerResults[id]={status:err.message||"Scan not queued",complete:true};
+      this.render();
+    }
+  }
+  emulateView(r) {
+    const draft=this.readerDraft[r.id]||{};
+    const latest=this.readerResults[r.id];
+    if(!r.actions.emulate)return '<p class="muted">Emulation requires version-aware firmware.</p>';
+    const disabled=!r.online||!r.allow_actions||latest?.sending?' disabled':'';
+    return '<form data-emulate="'+esc(r.id)+'"><h3>Emulate a scan</h3><p class="muted">Send a tag through this reader’s actual ESPHome queue. Diagnostic mode does not change the flock or attendance.</p>'+
+      '<label>RFID tag<input name="tag" required pattern="[0-9]{3}_[0-9]{12}" placeholder="999_000000000001" value="'+esc(draft.tag||"")+'"'+disabled+'></label>'+
+      '<label><input name="record" type="checkbox" style="width:auto"'+(draft.record?' checked':'')+disabled+'> Record as visit (changes real attendance)</label>'+
+      '<button type="submit"'+disabled+'>Emulate scan</button></form>'+
+      (latest?'<p role="status">'+esc(latest.status)+'</p>':'');
+  }
+  firmwareView(r) {
+    const fw=r.firmware;
+    if(!fw)return "";
+    const active=["preparing","submitting_compile","compiling","ready","submitting_upload","uploading","verifying","uncertain"].includes(fw.status);
+    const canUpdate=fw.eligible&&!active;
+    return '<div class="stats"><div>Chooks firmware<strong>'+esc(fw.current||"Unknown")+'</strong></div><div>Matching release<strong>'+esc(fw.target)+'</strong></div></div><p role="status" class="muted">'+esc(fw.message||fw.status)+'</p><div class="actions"><label><input type="checkbox" style="width:auto" data-auto="'+esc(r.id)+'"'+(fw.auto?' checked':'')+(fw.current?'':' disabled')+'> Automatically match release</label>'+
+      (canUpdate?'<button data-update-reader="'+esc(r.id)+'">Update to matching release</button>':'')+(active?'<button data-recover-reader="'+esc(r.id)+'">Resolve or abandon update</button>':'')+'</div>';
   }
   readerView() {
     const row=this.readerData;
     return '<section><header><h2>ESPHome readers</h2><button id="reader-refresh">Refresh</button></header>'+
       (row===null?'<p>Loading…</p>':!row.length?'<p class="empty">Add a Chooks reader through the ESPHome integration.</p>':row.map(r=>'<div class="reader"><h2>'+esc(r.name)+' · Bay '+esc(r.bay)+'</h2><span class="'+(r.online?'green':'red')+'">'+(r.online?'Online':'Offline')+'</span> · '+(r.allow_actions?'Actions enabled':'Enable HA actions in ESPHome settings')+
       '<div class="stats"><div>Wi-Fi<strong>'+esc(r.diagnostics.signal??"Unknown")+' dBm</strong></div><div>Pending scans<strong>'+esc(r.diagnostics.pending??"Unknown")+'</strong></div><div>Antenna frequency<strong>'+esc(r.diagnostics.frequency??"Unknown")+' kHz</strong></div><div>Uptime<strong>'+esc(r.diagnostics.uptime??"Unknown")+' s</strong></div></div><div class="actions"><a class="button" href="/config/devices/device/'+encodeURIComponent(r.id)+'">Manage device</a>'+
-      (r.actions.measure&&r.online?'<button data-measure="'+esc(r.actions.measure)+'">Measure antenna</button>':'')+'</div></div>').join(""))+'</section>';
+      (r.actions.measure&&r.online?'<button data-measure="'+esc(r.actions.measure)+'">Measure antenna</button>':'')+'</div>'+this.firmwareView(r)+this.emulateView(r)+'</div>').join(""))+'</section>';
   }
   reportView() {
     const data=this.reportData;
@@ -149,7 +213,7 @@ class ChooksManage extends RegistryElement {
     const disabled=this.busy?' disabled':'';
     return '<h2>'+esc(hen.name)+'</h2><div class="muted rfid">RFID · '+esc(hen.tag)+'</div><form id="edit"><label for="name">Name</label><input id="name" maxlength="64" value="'+esc(hen.name)+'"'+disabled+'><label for="printed">Printed tag</label><input id="printed" value="'+esc(hen.printed_tag||"")+'" placeholder="Optional printed identifier"'+disabled+'><div class="actions"><button type="submit"'+disabled+'>Save</button><button type="button" id="cancel"'+disabled+'>Cancel</button><button type="button" id="retire"'+disabled+'>Retire chicken</button><button type="button" class="danger" id="delete"'+disabled+'>Delete permanently</button></div></form>'+
       '<div class="stats"><div class="muted">Attendance '+attendance(hen)+'</div><div class="muted">Visits<strong>'+esc(hen.scans)+'</strong></div><div class="muted">Last seen<strong>'+esc(time(hen.last_seen))+'</strong></div><div class="muted">Last bay<strong>'+esc(hen.last_bay)+'</strong></div></div><h2>Visit history</h2>'+
-      (this.visits.length?this.visits.map(v=>'<div class="visit"><span><strong>'+esc(time(v.arrived_at))+'</strong><br><span class="muted">Last detected: '+esc(time(v.last_detected_at))+'</span></span><span>'+esc(v.bay)+'<br><span class="muted">'+esc(v.observation_count)+' observations</span></span></div>').join(""):'<p class="empty">No visits loaded.</p>')+
+      (this.visits.length?this.visits.map(v=>'<div class="visit"><span><strong>'+esc(time(v.arrived_at))+'</strong><br><span class="muted">Last detected: '+esc(time(v.last_detected_at))+'</span></span><span>'+esc(v.bay)+'<br><span class="muted">'+esc(v.observation_count)+' observations · '+esc(v.source||'physical')+'</span></span></div>').join(""):'<p class="empty">No visits loaded.</p>')+
       (this.nextOffset!==null?'<button id="more">Load more visits</button>':'');
   }
   select(tag) { if(this.busy)return; if(this.editing && !window.confirm("Discard unsaved changes?"))return; this.editing=false;this.selected=tag;this.visits=[];this.nextOffset=null;this.message="";this.problem="";this.render();this.loadHistory(0); }
@@ -170,7 +234,7 @@ class ChooksManage extends RegistryElement {
     catch(err) {this.problem=err.message||"Could not save";this.render();const n=this.shadowRoot.getElementById("name"),p=this.shadowRoot.getElementById("printed");if(n&&p){n.value=name;p.value=printed_tag;this.editing=true;}}
     finally {this.busy=false;if(this.editing){this.shadowRoot.querySelectorAll("#edit input,#edit button").forEach(el=>el.disabled=false);}else this.render();}
   }
-  async remove(hen) {
+  async retire(hen) {
     if(this.busy||!window.confirm("Retire "+hen.name+"? Its history remains in reports and this RFID can be reused."))return;
     this.busy=true;this.editing=false;this.problem="";this.render();
     try {await this.call("chooks/retire",{tag:hen.tag,confirm:hen.tag});this.selected=null;this.visits=[];this.message="Chicken retired";await this.refresh();}

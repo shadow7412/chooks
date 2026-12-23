@@ -95,6 +95,23 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(HomeAssistantError):
             await self.registry.record_visit(self.call())
 
+    async def test_diagnostic_and_recorded_emulation_share_durable_ack(self):
+        diagnostic_id="r_emulated_"+"1"*32
+        recorded_id="r_emulated_"+"2"*32
+        diagnostic=self.call(event_id=diagnostic_id, source="diagnostic")
+        self.assertEqual(await self.registry.record_visit(diagnostic), {"event_id":diagnostic_id})
+        self.assertEqual(await self.registry.record_visit(diagnostic), {"event_id":diagnostic_id})
+        self.assertEqual(self.count(),0)
+        self.assertEqual(self.registry.hens,{})
+        self.assertEqual(self.registry.store.emulation_status(diagnostic_id),"diagnostic acknowledged")
+        recorded=self.call(event_id=recorded_id, source="emulated")
+        self.assertEqual(await self.registry.record_visit(recorded), {"event_id":recorded_id})
+        self.assertEqual(await self.registry.record_visit(recorded), {"event_id":recorded_id})
+        self.assertEqual(self.count(),1)
+        self.assertEqual(self.registry.hens[TAG]["scans"],1)
+        self.assertEqual(self.registry.store.emulation_status(recorded_id),"emulated visit recorded")
+        self.assertEqual(self.registry.store.history(TAG,0)["visits"][0]["source"],"emulated")
+
     async def test_native_sensor_fields(self):
         await self.registry.record_visit(self.call())
         row = self.registry.hens[TAG]

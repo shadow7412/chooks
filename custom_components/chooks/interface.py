@@ -1,20 +1,20 @@
 """Authenticated UI commands and integration-owned frontend resources."""
 import hashlib
 import logging
-import re
 from pathlib import Path
 import time
+from uuid import uuid4
 
 import probatio
 from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.lovelace.const import LOVELACE_DATA, MODE_STORAGE
 from homeassistant.core import callback
-from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import DOMAIN
-from .store import TAG
+from .store import TAG, EVENT as EVENT_ID
 from .runtime import EVENT
+from .reader_management import UpdateError, readers as discover_readers
 
 _LOGGER = logging.getLogger(__name__)
 CARD = "/chooks/frontend/attendance.js"
@@ -167,40 +167,75 @@ async def report(hass, connection, msg):
 @websocket_api.websocket_command({"type": "chooks/readers"})
 @callback
 def readers(hass, connection, msg):
-    """Use HA's configured ESPHome devices, including offline readers."""
-    devices = dr.async_get(hass)
-    entities = er.async_get(hass)
-    rows = []
-    for entry in hass.config_entries.async_entries("esphome"):
-        candidates = dr.async_entries_for_config_entry(devices, entry.entry_id)
-        for device in candidates:
-            name = entry.data.get("device_name") or device.name or entry.title
-            match = re.fullmatch(r"chooks[- ]bay[- ]([0-9]+)", name, re.IGNORECASE)
-            if not match:
-                continue
-            diagnostics = {}
-            actions = {}
-            present = False
-            for entity in er.async_entries_for_device(entities, device.id):
-                if entity.platform != "esphome":
-                    continue
-                state = hass.states.get(entity.entity_id)
-                if state and state.state not in ("unavailable", "unknown"):
-                    present = True
-                label = (entity.original_name or "").lower()
-                for key, search in (("signal", "wifi signal"), ("pending", "pending scans"),
-                                    ("frequency", "antenna frequency"), ("uptime", "uptime")):
-                    if label == search or label.endswith(" " + search):
-                        diagnostics[key] = state.state if state else None
-                if entity.domain == "update":
-                    actions["update"] = entity.entity_id
-                if entity.domain == "button" and label.endswith("measure antenna frequency"):
-                    actions["measure"] = entity.entity_id
-            rows.append({"id": device.id, "bay": int(match[1]),
-                         "name": device.name_by_user or device.name or entry.title,
-                         "online": present, "diagnostics": diagnostics, "actions": actions,
-                         "allow_actions": bool(entry.options.get("allow_service_calls"))})
-    connection.send_result(msg["id"], sorted(rows, key=lambda row: row["bay"]))
+    registry = registry_or_error(hass, connection, msg)
+    if registry is not None:
+        connection.send_result(msg["id"], registry.reader_manager.rows())
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({"type": "chooks/reader_update", "reader_id": str,
+    probatio.Optional("auto"): bool, probatio.Optional("update", default=False): bool,
+    probatio.Optional("recover", default=False): bool})
+@websocket_api.async_response
+async def reader_update(hass, connection, msg):
+    registry = registry_or_error(hass, connection, msg)
+    if registry is None:
+        return
+    try:
+        await registry.reader_manager.configure(msg["reader_id"], msg.get("auto"), msg["update"], msg["recover"])
+    except UpdateError as exc:
+        connection.send_error(msg["id"], "update_blocked", str(exc))
+        return
+    connection.send_result(msg["id"])
+
+
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({"type": "chooks/emulate", "reader_id": str, "tag": str, "record": bool})
+@websocket_api.async_response
+async def emulate(hass, connection, msg):
+    registry = registry_or_error(hass, connection, msg)
+    if registry is None:
+        return
+    if not TAG.fullmatch(msg["tag"]):
+        connection.send_error(msg["id"], "invalid_format", "Use RFID format 999_000000000001")
+        return
+    row = next((row for row in discover_readers(hass) if row["id"] == msg["reader_id"]), None)
+    if not row or not row["online"] or not row["allow_actions"] or not row["actions"].get("emulate"):
+        connection.send_error(msg["id"], "not_available", "Reader offline or emulation is not supported")
+        return
+    request = uuid4().hex
+    expected = f"chooks_bay_{row['bay']}_emulated_{request}"
+    try:
+        response = await hass.services.async_call("esphome", row["actions"]["emulate"],
+            {"tag":msg["tag"], "request_id":request, "record":msg["record"]}, blocking=True, return_response=True)
+    except Exception:
+        # Service delivery may be ambiguous after a connection loss. Never automatically resend.
+        connection.send_result(msg["id"], {"event_id":expected, "status":"Delivery unverified; check acknowledgment"})
+        return
+    if not isinstance(response, dict) or response.get("event_id") != expected:
+        connection.send_result(msg["id"], {"event_id":expected, "status":"Reader response not verified"})
+        return
+    if not response.get("queued"):
+        connection.send_error(msg["id"], "not_queued", response.get("error") or "Reader rejected the scan")
+        return
+    connection.send_result(msg["id"], {"event_id":expected, "status":"Queued; awaiting acknowledgment"})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({"type": "chooks/emulation_status", "event_id": str})
+@websocket_api.async_response
+async def emulation_status(hass, connection, msg):
+    registry = registry_or_error(hass, connection, msg)
+    if registry is None:
+        return
+    if not EVENT_ID.fullmatch(msg["event_id"]):
+        connection.send_error(msg["id"], "invalid_format", "Invalid event ID")
+        return
+    async with registry.lock:
+        status = await registry.db(registry.store.emulation_status, msg["event_id"])
+    connection.send_result(msg["id"], {"status":status})
 
 
 async def async_setup_interface(hass):
@@ -213,7 +248,7 @@ async def async_setup_interface(hass):
             StaticPathConfig(PANEL, str(directory / "manage.js"), False),
             StaticPathConfig("/chooks/frontend/shared.js", str(directory / "shared.js"), False),
         ])
-        for command in (snapshot, subscribe, history, edit, retire, delete, retired, report, readers):
+        for command in (snapshot, subscribe, history, edit, retire, delete, retired, report, readers, reader_update, emulate, emulation_status):
             websocket_api.async_register_command(hass, command)
         hass.data[REGISTERED] = True
 

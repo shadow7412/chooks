@@ -20,6 +20,7 @@ SCAN_SCHEMA = vol.Schema({
     vol.Required("tag"): vol.All(str, lambda tag: tag.removeprefix("rfid:")),
     vol.Required("reader"): str,
     vol.Required("bay"): str,
+    vol.Optional("source", default="physical"): vol.In(("physical", "diagnostic", "emulated")),
     vol.Required("timestamp"): vol.Any(int, vol.All(str, vol.Match(r"^[0-9]+$"), vol.Coerce(int))),
 })
 

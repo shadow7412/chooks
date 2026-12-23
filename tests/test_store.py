@@ -67,6 +67,22 @@ class StoreTests(unittest.TestCase):
         migrated.edit(TAG, "New name", "A42")
         self.assertEqual(migrated.snapshot(self.start)[0]["printed_tag"], "A42")
 
+    def test_v3_database_migration_retains_history_and_marks_physical(self):
+        self.scan(0)
+        with self.store.connection() as db:
+            db.execute("DROP VIEW visits")
+            db.execute("ALTER TABLE sightings DROP COLUMN source")
+            db.execute("DROP TABLE diagnostics")
+            db.execute("PRAGMA user_version=3")
+        self.store.initialize()
+        self.assertEqual(self.snapshot()["scans"],1)
+        self.assertEqual(self.store.history(TAG,0)["visits"][0]["source"],"physical")
+        fake = Scan("r_emulated_"+"1"*32, TAG,"r","bay_1",self.start+70,"emulated")
+        self.assertTrue(self.store.record(fake))
+        report = self.store.report("events", "2026-12-22","2026-12-23")
+        self.assertIn("emulated",report["csv"])
+        self.assertEqual(self.store.report("events", "2026-12-22","2026-12-23",0)["columns"][-1],"Source")
+
     def test_deduplicated_visits_and_midnight(self):
         self.assertTrue(self.scan(0))
         self.assertFalse(self.scan(0))

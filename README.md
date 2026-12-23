@@ -4,7 +4,6 @@ RFID chicken attendance monitoring for Home Assistant. A small HA custom integra
 
 ## Install (Home Assistant OS)
 
-1. Install/start the Mosquitto broker add-on and configure the Home Assistant MQTT integration.
 1. In **Settings → Marketplace → Add from link**, enter `https://github.com/shadow7412/chooks`, select Integration if prompted, then install Chooks. Connect GitHub in Marketplace if prompted. Alternatively, copy `custom_components/chooks/` into the HA configuration directory so `manifest.json` is at `/config/custom_components/chooks/manifest.json` and restart HA. Then **Settings → Devices & services → Add integration → Chooks**.
 2. In ESPHome Device Builder, create one configuration per reader using the Git-backed example below. Alternatively, copy `firmware/chooks.yaml` and `firmware/packages/chooks.yaml` locally, preserving the directory structure. Preserve existing Wi-Fi and API/OTA credentials.
 3. Flash the reader, add its ESPHome device in Home Assistant, open the device's ESPHome integration configuration, and enable **Allow the device to perform Home Assistant actions**. Scan a tag; it should appear in Chooks.
@@ -14,7 +13,7 @@ RFID chicken attendance monitoring for Home Assistant. A small HA custom integra
 
 After installing and setting up Chooks, add **Chooks attendance** from the dashboard card picker (or use `type: custom:chooks-attendance`). It shows attendance, last seen, last bay and overdue states, with one **Manage** link for administrators. The Chooks sidebar panel manages names, optional editable printed identifiers and visit history, with separate confirmations for retirement and permanent deletion.
 
-The Readers tab shows the native ESPHome devices, connectivity, signal, pending scans, and antenna diagnostics. Reports provides a date-filtered visit log and a daily attendance grid; both include retired chickens and export CSV.
+The Readers tab shows the native ESPHome devices, connectivity, signal, pending scans, antenna diagnostics, and the installed and target Chooks versions. For Git-backed public package configurations, manually update once to the version-aware reader firmware. Thereafter use **Update to matching release** or explicitly opt in to automatic updates per reader. The updater uses the Home Assistant-configured ESPHome Device Builder, validates the exact public Chooks package pin, and compiles without flashing, then verifies the matching build/configuration and checks for a connected reader with an empty queue immediately before separate OTA upload. Only the package ref changes; local secrets and other settings are left intact. It never downgrades or retries a failed flash automatically. A scan could still arrive after the final queue check but before the actual reboot; enable automatic updates only where that small residual risk is acceptable. For an unavailable Device Builder MCP endpoint, custom/private/local packages, uncertain submissions, or interrupted jobs, inspect Device Builder and manually update if necessary. **Emulate scan** sends an RFID-format tag (including a synthetic one, e.g. `999_000000000001`) to the selected reader through its native ESPHome API. The same firmware queue and acknowledgment path is used; it does not test the physical RFID antenna. Diagnostic mode is the default and leaves flock and attendance untouched. Explicitly select **Record as visit** to exercise new-tag registration and attendance using a marked emulated observation. Reports and visit history label recorded emulation; a visit containing both physical and emulated observations shows both sources. Reports provides a date-filtered visit log and a daily attendance grid; both include retired chickens and export CSV.
 
 The printed identifier is stored separately from the immutable scanned RFID. No external lookup is performed in this version. The panel uses Home Assistant's authenticated WebSocket connection; edits, history and deletion require administrator privileges. Administration lives in the panel. If you use YAML-mode Lovelace resources, add `url: /chooks/frontend/attendance.js` with `type: module` to your configured resources list; the integration registers storage-mode resources automatically.
 
@@ -38,7 +37,7 @@ substitutions:
 packages:
   scanner:
     url: https://github.com/shadow7412/chooks.git
-    ref: v0.2.0b2  # matching API-only beta; select the installed integration release
+    ref: v0.2.0b3  # matching API-only beta; select the installed integration release
     refresh: 1min
     files: [firmware/packages/chooks.yaml]
 ```

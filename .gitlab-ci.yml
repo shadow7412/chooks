@@ -27,6 +27,9 @@ scanner-config:
         grep -Fq "chooks_bay_${bay}" "$source"
         grep -Fq "bay_${bay}" "$source"
         grep -Fq 'event_id' "$source"
+        grep -Fq 'chooks_emulate_scan' "$source"
+        version=$(python -c 'import json; print(json.load(open("custom_components/chooks/manifest.json"))["version"])')
+        grep -Fq '#define ESPHOME_PROJECT_VERSION "'"$version"'"' "firmware/.esphome/build/chooks-bay-${bay}/src/esphome/core/defines.h"
         ! grep -Fq 'mqtt::' "$source"
       done
 
@@ -35,3 +38,11 @@ frontend-syntax:
   stage: test
   script:
     - for source in custom_components/chooks/www/*.js; do node --input-type=module --check < "$source" || exit; done
+
+
+frontend-readers:
+  image: node:22-alpine
+  stage: test
+  script:
+    - npm install --no-save --prefix /tmp/chooks-ui linkedom@0.18.12
+    - NODE_PATH=/tmp/chooks-ui/node_modules node tests/test_reader_interface.mjs

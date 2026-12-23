@@ -32,6 +32,9 @@ substitutions:
 esphome:
   name: chooks-bay-${bay_number}
   friendly_name: ${friendly_name}
+  project:
+    name: shadow7412.chooks
+    version: 0.2.0b3
   includes:
     - <deque>
     - <tuple>
@@ -41,10 +44,15 @@ esphome:
     - <cstdlib>
     - <esp_random.h>
   on_boot:
-    priority: 600
-    then:
-      - lambda: |-
-          id(boot_nonce) = std::to_string(esp_random()) + "_" + std::to_string(esp_random());
+    - priority: 600
+      then:
+        - lambda: |-
+            id(boot_nonce) = std::to_string(esp_random()) + "_" + std::to_string(esp_random());
+    - priority: -100
+      then:
+        - lambda: |-
+            id(pending_count).publish_state(id(pending_scans).size());
+            id(chooks_version).publish_state(ESPHOME_PROJECT_VERSION);
 
 esp32:
   board: ${board}
@@ -58,6 +66,20 @@ api:
   encryption:
     key: ${api_key}
   reboot_timeout: ${disconnect_reboot_timeout}
+  actions:
+    - action: chooks_emulate_scan
+      supports_response: only
+      variables:
+        tag: string
+        request_id: string
+        record: bool
+      then:
+        - api.respond:
+            data: !lambda |-
+              id(enqueue_scan).execute(tag, record ? "emulated" : "diagnostic", request_id);
+              root["queued"] = id(queue_error).empty();
+              root["error"] = id(queue_error);
+              root["event_id"] = "chooks_bay_${bay_number}_emulated_" + request_id;
 
 ota:
   - platform: esphome
@@ -75,7 +97,9 @@ time:
 
 globals:
   - id: pending_scans
-    type: 'std::deque<std::tuple<std::array<char, 17>, uint32_t, uint32_t>>'
+    type: 'std::deque<std::tuple<std::array<char, 17>, uint32_t, uint32_t, std::string, std::string>>'
+  - id: queue_error
+    type: std::string
   - id: last_sample
     type: 'std::map<std::string, uint32_t>'
   - id: boot_nonce
@@ -105,6 +129,52 @@ script:
       - delay: ${led_flash_duration}
       - output.turn_off: scan_led
 
+  - id: enqueue_scan
+    mode: single
+    parameters:
+      tag: string
+      source: string
+      request_id: string
+    then:
+      - lambda: |-
+          id(queue_error).clear();
+          bool valid = tag.size() == 16 && tag[3] == '_';
+          for (size_t i = 0; valid && i < tag.size(); i++) {
+            if (i != 3 && (tag[i] < '0' || tag[i] > '9')) valid = false;
+          }
+          if (!valid) { id(queue_error) = "Invalid RFID tag"; return; }
+          if (source != "physical") {
+            if (request_id.size() != 32 || request_id.find_first_not_of("0123456789abcdef") != std::string::npos) {
+              id(queue_error) = "Invalid request ID"; return;
+            }
+          }
+          id(scan_flash).execute();
+          auto clock = id(chooks_clock).utcnow();
+          if (!clock.is_valid()) { id(queue_error) = "Clock not synchronized"; return; }
+          uint32_t ms = millis();
+          auto &samples = id(last_sample);
+          if (source == "physical") {
+            auto found = samples.find(tag);
+            if (found != samples.end() && ms - found->second < ${sample_interval_ms}UL) return;
+          }
+          auto &queue = id(pending_scans);
+          // Identical action requests can be replayed safely without duplicating queued work.
+          if (source != "physical") {
+            for (const auto &scan : queue) {
+              if (std::get<4>(scan) == request_id) return;
+            }
+          }
+          if (queue.size() >= ${queue_capacity}) {
+            id(queue_error) = "Scan queue full"; return;
+          }
+          if (source == "physical") samples[tag] = ms;
+          std::array<char, 17> tag_bytes{};
+          std::memcpy(tag_bytes.data(), tag.c_str(), tag_bytes.size());
+          queue.emplace_back(tag_bytes, static_cast<uint32_t>(clock.timestamp), ++id(scan_sequence), source, request_id);
+          id(pending_count).publish_state(queue.size());
+          ESP_LOGI("chooks", "Queued %s (%u pending)", source.c_str(), (unsigned)queue.size());
+
+
 sensor:
   - platform: wifi_signal
     name: WiFi Signal
@@ -120,10 +190,19 @@ sensor:
     update_interval: never
     entity_category: diagnostic
   - platform: template
+    id: pending_count
     name: Pending Scans
     accuracy_decimals: 0
     update_interval: ${diagnostic_interval}
     lambda: return id(pending_scans).size();
+
+text_sensor:
+  - platform: template
+    id: chooks_version
+    name: Chooks Version
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: return {ESPHOME_PROJECT_VERSION};
 
 button:
   - platform: template
@@ -158,9 +237,14 @@ interval:
                   event_id: "{{ scan_event }}"
                   tag: "rfid:{{ scan_tag }}"
                   timestamp: "{{ scan_time }}"
+                  source: "{{ scan_source }}"
                 variables:
                   scan_event: !lambda |-
-                    return "chooks_bay_${bay_number}_" + id(boot_nonce) + "_" + std::to_string(std::get<2>(id(pending_scans).front()));
+                    auto &scan = id(pending_scans).front();
+                    return std::get<3>(scan) == "physical" ?
+                      "chooks_bay_${bay_number}_" + id(boot_nonce) + "_" + std::to_string(std::get<2>(scan)) :
+                      "chooks_bay_${bay_number}_emulated_" + std::get<4>(scan);
+                  scan_source: !lambda 'return std::get<3>(id(pending_scans).front());'
                   scan_tag: !lambda 'return std::string(std::get<0>(id(pending_scans).front()).data());'
                   scan_time: !lambda 'return std::to_string(std::get<1>(id(pending_scans).front()));'
                 capture_response: true
@@ -168,10 +252,14 @@ interval:
                   - lambda: |-
                       auto &queue = id(pending_scans);
                       if (queue.empty()) return;
-                      auto expected = "chooks_bay_${bay_number}_" + id(boot_nonce) + "_" + std::to_string(std::get<2>(queue.front()));
+                      auto &scan = queue.front();
+                      auto expected = std::get<3>(scan) == "physical" ?
+                        "chooks_bay_${bay_number}_" + id(boot_nonce) + "_" + std::to_string(std::get<2>(scan)) :
+                        "chooks_bay_${bay_number}_emulated_" + std::get<4>(scan);
                       const char *ack = response["response"]["event_id"];
                       if (ack && expected == ack) {
                         queue.pop_front();
+                        id(pending_count).publish_state(queue.size());
                         id(waiting_ack) = false;
                       }
                 on_error:
@@ -220,24 +308,8 @@ uart:
             }
             std::string tag = frame;
             frame.clear();
-            id(scan_flash).execute();
-            auto clock = id(chooks_clock).utcnow();
-            if (!clock.is_valid()) {
-              ESP_LOGW("chooks", "Scan ignored: clock not synchronized (%s)", tag.c_str());
-              continue;
+            id(enqueue_scan).execute(tag, "physical", "");
+            if (!id(queue_error).empty()) {
+              ESP_LOGW("chooks", "Scan rejected: %s", id(queue_error).c_str());
             }
-            uint32_t ms = millis();
-            auto &samples = id(last_sample);
-            auto found = samples.find(tag);
-            if (found != samples.end() && ms - found->second < ${sample_interval_ms}UL) continue;
-            auto &queue = id(pending_scans);
-            if (queue.size() >= ${queue_capacity}) {
-              ESP_LOGW("chooks", "Scan queue full; dropping new scan (%s)", tag.c_str());
-              continue;
-            }
-            samples[tag] = ms;
-            std::array<char, 17> tag_bytes{};
-            std::memcpy(tag_bytes.data(), tag.c_str(), tag_bytes.size());
-            queue.emplace_back(tag_bytes, static_cast<uint32_t>(clock.timestamp), ++id(scan_sequence));
-            ESP_LOGI("chooks", "Queued %s (%u pending)", tag.c_str(), (unsigned) queue.size());
           }
