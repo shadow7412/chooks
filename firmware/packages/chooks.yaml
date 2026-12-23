@@ -1,0 +1,243 @@
+# Shared scanner firmware. Override these defaults from each reader's YAML.
+# Do not add this package itself as an ESPHome device.
+substitutions:
+  # Set a unique positive integer bay_number in each reader YAML.
+  # Hostnames use DNS-safe hyphens; MQTT identity uses underscores.
+  friendly_name: "Chooks Bay ${bay_number}"
+  use_address: "chooks-bay-${bay_number}.local"
+
+  # Credentials and broker address are supplied by each reader YAML.
+  # Remote Git packages cannot directly reference local !secret entries.
+  mqtt_port: "1883"
+
+  # ESP32 hardware and reader serial settings
+  board: esp32dev
+  framework_type: arduino
+  uart_rx_pin: GPIO16
+  uart_tx_pin: GPIO17
+  uart_baud_rate: "9600"
+  uart_data_bits: "8"
+  uart_parity: NONE
+  uart_stop_bits: "2"
+  uart_debug_timeout: 100ms
+  led_pin: GPIO2
+  led_inverted: "false"
+
+  # Runtime and diagnostics
+  log_level: INFO
+  disconnect_reboot_timeout: 0s
+  diagnostic_interval: 600s
+  led_flash_duration: 200ms
+  queue_poll_interval: 250ms
+  ack_retry_ms: "5000"
+  sample_interval_ms: "5000"
+  queue_capacity: "512"
+
+esphome:
+  name: chooks-bay-${bay_number}
+  friendly_name: ${friendly_name}
+  includes:
+    - <deque>
+    - <tuple>
+    - <array>
+    - <cstring>
+    - <cmath>
+    - <cstdlib>
+    - <esp_random.h>
+  on_boot:
+    priority: 600
+    then:
+      - lambda: |-
+          id(boot_nonce) = std::to_string(esp_random()) + "_" + std::to_string(esp_random());
+
+esp32:
+  board: ${board}
+  framework:
+    type: ${framework_type}
+
+logger:
+  level: ${log_level}
+
+api:
+  encryption:
+    key: ${api_key}
+  reboot_timeout: ${disconnect_reboot_timeout}
+
+ota:
+  - platform: esphome
+    password: ${ota_password}
+
+wifi:
+  ssid: ${wifi_ssid}
+  password: ${wifi_password}
+  use_address: ${use_address}
+  reboot_timeout: ${disconnect_reboot_timeout}
+
+mqtt:
+  id: broker
+  broker: ${mqtt_broker}
+  port: ${mqtt_port}
+  username: ${mqtt_username}
+  password: ${mqtt_password}
+  discovery: false
+  log_topic: null
+  reboot_timeout: ${disconnect_reboot_timeout}
+  on_message:
+    - topic: chooks/readers/chooks_bay_${bay_number}/ack
+      qos: 1
+      then:
+        - lambda: |-
+            auto &queue = id(pending_scans);
+            if (!queue.empty() &&
+                x == "chooks_bay_${bay_number}_" + id(boot_nonce) + "_" + std::to_string(std::get<2>(queue.front()))) {
+              queue.pop_front();
+              id(waiting_ack) = false;
+            }
+
+time:
+  - platform: sntp
+    id: chooks_clock
+
+globals:
+  - id: pending_scans
+    type: 'std::deque<std::tuple<std::array<char, 17>, uint32_t, uint32_t>>'
+  - id: last_sample
+    type: 'std::map<std::string, uint32_t>'
+  - id: boot_nonce
+    type: std::string
+  - id: scan_sequence
+    type: uint32_t
+    initial_value: '0'
+  - id: waiting_ack
+    type: bool
+    initial_value: 'false'
+  - id: last_send
+    type: uint32_t
+    initial_value: '0'
+
+output:
+  - platform: gpio
+    pin:
+      number: ${led_pin}
+      inverted: ${led_inverted}
+    id: scan_led
+
+script:
+  - id: scan_flash
+    mode: restart
+    then:
+      - output.turn_on: scan_led
+      - delay: ${led_flash_duration}
+      - output.turn_off: scan_led
+
+sensor:
+  - platform: wifi_signal
+    name: WiFi Signal
+    update_interval: ${diagnostic_interval}
+  - platform: uptime
+    name: Uptime
+    update_interval: ${diagnostic_interval}
+  - platform: template
+    id: antenna_frequency
+    name: Antenna Frequency
+    unit_of_measurement: kHz
+    accuracy_decimals: 1
+    update_interval: never
+    entity_category: diagnostic
+  - platform: template
+    name: Pending Scans
+    accuracy_decimals: 0
+    update_interval: ${diagnostic_interval}
+    lambda: return id(pending_scans).size();
+
+button:
+  - platform: template
+    name: Measure Antenna Frequency
+    entity_category: diagnostic
+    on_press:
+      - uart.write:
+          id: rfid_uart
+          data: "MOF\r"
+
+interval:
+  - interval: ${queue_poll_interval}
+    then:
+      - lambda: |-
+          auto &queue = id(pending_scans);
+          if (!id(broker).is_connected() || queue.empty()) return;
+          uint32_t now = millis();
+          if (id(waiting_ack) && now - id(last_send) < ${ack_retry_ms}UL) return;
+          id(waiting_ack) = true;
+          id(last_send) = now;
+          const auto &[tag, timestamp, sequence] = queue.front();
+          std::string event = "chooks_bay_${bay_number}_" + id(boot_nonce) + "_" + std::to_string(sequence);
+          std::string payload = json::build_json([&](JsonObject root) {
+            root["event_id"] = event;
+            root["tag"] = tag.data();
+            root["bay"] = "bay_${bay_number}";
+            root["timestamp"] = timestamp;
+          });
+          id(broker).publish("chooks/readers/chooks_bay_${bay_number}/scan", payload, 1, false);
+
+uart:
+  id: rfid_uart
+  rx_pin: ${uart_rx_pin}
+  tx_pin: ${uart_tx_pin}
+  baud_rate: ${uart_baud_rate}
+  data_bits: ${uart_data_bits}
+  parity: ${uart_parity}
+  stop_bits: ${uart_stop_bits}
+  debug:
+    direction: RX
+    dummy_receiver: true
+    after:
+      delimiter: "\r"
+      timeout: ${uart_debug_timeout}
+    sequence:
+      - lambda: |-
+          static std::string frame;
+          for (uint8_t b : bytes) {
+            if (b != '\r') {
+              if (b >= 32 && b <= 126 && frame.size() < 32) frame += char(b);
+              else frame.clear();
+              continue;
+            }
+            bool valid = frame.size() == 16 && frame[3] == '_';
+            if (valid) {
+              for (size_t i = 0; i < frame.size(); i++) {
+                if (i != 3 && (frame[i] < '0' || frame[i] > '9')) valid = false;
+              }
+            }
+            if (!valid) {
+              // MOF appears as a decimal frequency, not a tag.
+              char *end = nullptr;
+              float freq = std::strtof(frame.c_str(), &end);
+              if (frame.find('.') != std::string::npos && end && *end == '\0' && std::isfinite(freq) && freq >= 100 && freq <= 200) {
+                id(antenna_frequency).publish_state(freq);
+              }
+              frame.clear();
+              continue;
+            }
+            std::string tag = frame;
+            frame.clear();
+            id(scan_flash).execute();
+            auto clock = id(chooks_clock).utcnow();
+            if (!clock.is_valid()) {
+              ESP_LOGW("chooks", "Scan ignored: clock not synchronized (%s)", tag.c_str());
+              continue;
+            }
+            uint32_t ms = millis();
+            auto &samples = id(last_sample);
+            auto found = samples.find(tag);
+            if (found != samples.end() && ms - found->second < ${sample_interval_ms}UL) continue;
+            auto &queue = id(pending_scans);
+            if (queue.size() >= ${queue_capacity}) {
+              ESP_LOGW("chooks", "Scan queue full; dropping new scan (%s)", tag.c_str());
+              continue;
+            }
+            samples[tag] = ms;
+            std::array<char, 17> tag_bytes{};
+            std::memcpy(tag_bytes.data(), tag.c_str(), tag_bytes.size());
+            queue.emplace_back(tag_bytes, static_cast<uint32_t>(clock.timestamp), ++id(scan_sequence));
+            ESP_LOGI("chooks", "Queued %s (%u pending)", tag.c_str(), (unsigned) queue.size());
+          }

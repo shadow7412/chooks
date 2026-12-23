@@ -1,0 +1,29 @@
+stages: [test]
+unit-tests:
+  image: python:3.12-slim
+  stage: test
+  script:
+    - python -m compileall -q custom_components tests
+    - python -m unittest discover -s tests -v
+ha-api-tests:
+  image: python:3.14-slim
+  stage: test
+  script:
+    - pip install homeassistant==2026.12.2 paho-mqtt==2.1.0
+    - python -m unittest discover -s tests -v
+scanner-config:
+  image: python:3.12-slim
+  stage: test
+  script:
+    - pip install esphome==2026.12.2
+    - cp firmware/secrets.example.yaml firmware/secrets.yaml
+    - python -c 'import base64, pathlib, secrets; p=pathlib.Path("firmware/secrets.yaml"); p.write_text(p.read_text().replace("replace-with-generated-32-byte-base64-key", base64.b64encode(secrets.token_bytes(32)).decode()))'
+    - esphome config firmware/chooks.yaml firmware/chooks-bay-2.example.yaml > /dev/null
+    - esphome compile --only-generate firmware/chooks.yaml firmware/chooks-bay-2.example.yaml
+    - |
+      for bay in 1 2; do
+        source="firmware/.esphome/build/chooks-bay-${bay}/src/main.cpp"
+        grep -Fq "chooks/readers/chooks_bay_${bay}/scan" "$source"
+        grep -Fq "chooks/readers/chooks_bay_${bay}/ack" "$source"
+        grep -Fq "root[\"bay\"] = \"bay_${bay}\"" "$source"
+      done
