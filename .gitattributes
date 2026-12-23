@@ -1,0 +1,3 @@
+# Keep textual firmware inputs deterministic across checkout platforms.
+firmware/packages/** text=auto eol=lf
+firmware/requirements.txt text eol=lf

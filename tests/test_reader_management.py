@@ -55,6 +55,57 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
                      row(diagnostics={"version":"0.3.0","pending":"0"})):
             self.assertIsNotNone(manager.eligibility(item,TARGET))
 
+    def test_fingerprinted_firmware_and_alias_pins(self):
+        first = "0.2.0b6+fw." + "a"*64
+        later = "0.2.0b8+fw." + "b"*64
+        restored = "0.2.0b9+fw." + "a"*64
+        with patch.object(manager,"RELEASE_MARKERS",{"0.2.0b6":first,"0.2.0b7":first,"0.2.0b8":later,"0.2.0b9":restored}):
+            first_row=row(diagnostics={"version":first,"pending":"0"})
+            self.assertEqual(manager.eligibility(first_row,first),"Up to date")
+            self.assertEqual(manager.eligibility(first_row,restored),"Up to date")
+            self.assertIsNone(manager.eligibility(first_row,later))
+            self.assertEqual(manager.eligibility(row(diagnostics={"version":later,"pending":"0"}),first),
+                             "Newer firmware installed; automatic downgrade is not allowed")
+            bad="0.2.0b6+fw."+"c"*64
+            self.assertIn("Unexpected firmware identity",manager.eligibility(row(diagnostics={"version":bad,"pending":"0"}),first))
+            self.assertIsNone(manager.eligibility(row(),first))
+            old,new=manager.package_edit(YAML,1,first,OLD)
+            self.assertIn("v0.2.0b6",new)
+            alias=YAML.replace(OLD,"0.2.0b7")
+            old,new=manager.package_edit(alias,1,later,first)
+            self.assertEqual(alias.replace(old,new),alias.replace("v0.2.0b7","v0.2.0b8"))
+            old,new=manager.package_edit(alias,1,first,OLD)
+            self.assertEqual(alias.replace(old,new),alias.replace("v0.2.0b7","v0.2.0b6"))
+            self.assertIsNone(manager.package_edit(alias.replace("v0.2.0b7","v0.2.0b6"),1,first,OLD))
+            # Same normalized fingerprint is not proof that a different release pin
+            # will upload the exact revision specified for an in-flight update.
+            with self.assertRaises(manager.UpdateError):
+                manager.package_edit(alias,1,restored,later)
+            with self.assertRaises(manager.UpdateError):
+                manager.package_edit(alias.replace("v0.2.0b7","v0.2.0b10"),1,later,first)
+
+    async def test_ui_release_automatic_tick_does_not_touch_builder_or_config(self):
+        import asyncio
+        marker = "0.2.0b6+fw."+"a"*64
+        installed=row(diagnostics={"version":marker,"pending":"0"})
+        controller=object.__new__(manager.ReaderManager)
+        controller.lock=asyncio.Lock()
+        controller.hass=Mock()
+        controller.save=AsyncMock()
+        controller.target=marker  # unchanged despite HA release 0.2.0b7
+        controller.closed=False
+        controller.automatic_updates=True
+        controller.auto_stop=False
+        controller.entries={}
+        with patch.object(manager,"RELEASE_MARKERS",{"0.2.0b6":marker,"0.2.0b7":marker}), \
+             patch.object(manager,"Builder") as builder, patch.object(manager,"readers",return_value=[installed]):
+            await controller.tick()
+            builder.assert_not_called()  # no config fetch/edit, compile or upload
+            controller.save.assert_not_awaited()
+            self.assertEqual(controller.entries,{})
+            self.assertEqual(controller.rows()[0]["firmware"]["message"],"Up to date")
+            self.assertFalse(controller.rows()[0]["firmware"]["eligible"])
+
     def test_actual_device_name_precedes_old_entry_title(self):
         device = SimpleNamespace(id="bay1",name="Chooks Bay 1",name_by_user=None)
         entry = SimpleNamespace(entry_id="entry",title="chooks",data={"device_name":"chooks"},
@@ -73,6 +124,24 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows[0]["bay"],1)
         self.assertEqual(rows[0]["name"],"Chooks Bay 1")
         self.assertIsNone(rows[0]["diagnostics"]["version"])
+
+    def test_reader_requires_native_full_marker_equality(self):
+        marker = "0.2.0b6+fw."+"a"*64
+        device=SimpleNamespace(id="bay1",name="Chooks Bay 1",name_by_user=None)
+        info=SimpleNamespace(name="chooks-bay-1",project_name=manager.PROJECT,project_version=marker)
+        entry=SimpleNamespace(entry_id="entry",title="chooks",data={},options={"allow_service_calls":True},
+                              runtime_data=SimpleNamespace(device_info=info,available=True))
+        state=SimpleNamespace(state=marker)
+        hass=SimpleNamespace(config_entries=SimpleNamespace(async_entries=lambda _: [entry]),
+                             states=SimpleNamespace(get=lambda _:state),services=Mock())
+        entity=SimpleNamespace(platform="esphome",domain="text_sensor",entity_id="text_sensor.version",
+                               original_name="Chooks version")
+        with patch.object(manager.dr,"async_get"),patch.object(manager.er,"async_get"), \
+             patch.object(manager.dr,"async_entries_for_config_entry",return_value=[device]), \
+             patch.object(manager.er,"async_entries_for_device",return_value=[entity]):
+            self.assertEqual(manager.readers(hass)[0]["diagnostics"]["version"],marker)
+            state.state=marker[:29]
+            self.assertIsNone(manager.readers(hass)[0]["diagnostics"]["version"])
 
     async def test_builder_rolls_back_validation_failure_only_on_own_hash(self):
         builder=object.__new__(manager.Builder)

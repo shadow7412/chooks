@@ -9,6 +9,7 @@ substitutions:
   # ESP32 hardware and reader serial settings
   board: esp32dev
   framework_type: arduino
+  framework_version: "4.0.0"
   uart_rx_pin: GPIO16
   uart_tx_pin: GPIO17
   uart_baud_rate: "9600"
@@ -30,11 +31,12 @@ substitutions:
   queue_capacity: "512"
 
 esphome:
+  min_version: 2026.12.2
   name: chooks-bay-${bay_number}
   friendly_name: ${friendly_name}
   project:
     name: shadow7412.chooks
-    version: 0.2.0b5
+    version: 0.2.0b6+fw.8a5d35b6696aeb114e7017dc002998ad5a9d817d16aeb7c3dc6a3bbc2efa4bab
   includes:
     - <deque>
     - <tuple>
@@ -58,6 +60,7 @@ esp32:
   board: ${board}
   framework:
     type: ${framework_type}
+    version: ${framework_version}
 
 logger:
   level: ${log_level}

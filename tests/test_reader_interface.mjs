@@ -10,7 +10,7 @@ await import("../custom_components/chooks/www/manage.js");
 await import("../custom_components/chooks/www/attendance.js");
 const calls=[];
 let auto=false, status="idle", online=true, registered=0, receiptDelayed=false;
-const firmware=()=>({target:"0.2.0b4",current:"0.2.0b3",status,message:status,eligible:status==="idle"&&online});
+const firmware=()=>({target:"0.2.0b6+fw."+"a".repeat(64),current:"0.2.0b3",status,message:status,eligible:status==="idle"&&online});
 const replies=new Map();
 const panel=document.createElement("chooks-manage");
 panel._hass={async callWS(msg){
@@ -37,6 +37,9 @@ await panel.loadReaders();
 const query=selector=>panel.shadowRoot.querySelector(selector);
 assert.ok(panel.shadowRoot.textContent===null || panel.shadowRoot.innerHTML.includes("Chooks Bay 1"));
 assert.ok(query("[data-update-reader]"));
+assert.match(panel.shadowRoot.innerHTML,/Target firmware/);
+assert.match(panel.shadowRoot.innerHTML,/0\.2\.0b6 · aaaaaaaaaaaa/);
+assert.doesNotMatch(panel.shadowRoot.innerHTML,/a{13}/);
 assert.equal(panel.shadowRoot.querySelectorAll("#automatic-updates").length,1);
 assert.equal(panel.shadowRoot.querySelectorAll("[data-auto]").length,0);
 assert.equal(query("[name=record]").checked??false,false);

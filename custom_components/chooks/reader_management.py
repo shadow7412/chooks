@@ -2,7 +2,6 @@
 import asyncio
 import json
 import re
-from pathlib import Path
 from uuid import uuid4
 
 import aiohttp
@@ -13,6 +12,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 from datetime import timedelta
+from .firmware_identity import TARGET_MARKER, RELEASE_MARKERS
 
 PROJECT = "shadow7412.chooks"
 PACKAGE_URL = "https://github.com/shadow7412/chooks.git"
@@ -92,15 +92,37 @@ def version(value):
         return None
 
 
+def fingerprint(marker):
+    match = re.fullmatch(r"[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?\+fw\.([a-f0-9]{64})", marker if isinstance(marker,str) else "")
+    return match[1] if match else None
+
+
+def same_firmware(left, right):
+    digest = fingerprint(left)
+    return bool(left and (left == right or (digest and digest == fingerprint(right))))
+
+
+def release_ref(marker):
+    parsed = version(marker)
+    return parsed.public if parsed else None
+
+
+def known_pin(ref, marker):
+    registered = RELEASE_MARKERS.get(ref)
+    return registered == marker if registered else not fingerprint(marker) and ref == marker
+
+
 def eligibility(row, target):
     current = version(row["diagnostics"].get("version"))
     desired = version(target)
     if not current:
         return "Unknown Chooks firmware version: bootstrap once in Device Builder"
-    if current > desired:
-        return "Newer firmware installed; automatic downgrade is not allowed"
-    if current == desired:
+    if same_firmware(row["diagnostics"].get("version"), target):
         return "Up to date"
+    if Version(current.public) > Version(desired.public):
+        return "Newer firmware installed; automatic downgrade is not allowed"
+    if Version(current.public) == Version(desired.public):
+        return "Unexpected firmware identity for this revision; inspect Device Builder"
     if not row["online"]:
         return "Reader offline"
     if not row["allow_actions"]:
@@ -139,7 +161,7 @@ def package_edit(raw, bay, target, current):
                 or [x.value for x in files.value] != [PACKAGE_PATH]
                 or not isinstance(ref, yaml.ScalarNode)
                 or not ref.value.startswith("v") or not version(ref.value[1:])
-                or version(ref.value[1:]) not in (version(current), version(target))):
+                or not (known_pin(ref.value[1:], current) or known_pin(ref.value[1:], target))):
             raise UpdateError("Package source, bay or release pin does not match this Chooks reader")
         # Alias nodes carry the original mark. Refuse any edit outside the verified scanner mapping.
         start, end = ref.start_mark.index, ref.end_mark.index
@@ -153,8 +175,8 @@ def package_edit(raw, bay, target, current):
         token = raw[start:end]
         if token.strip("'\"") != ref.value or raw.count(old) != 1:
             raise UpdateError("Package pin is not uniquely editable")
-        new = raw[line_start:start] + ("v" + target) + raw[end:line_end]
-        return (old, new) if ref.value != "v" + target else None
+        new = raw[line_start:start] + ("v" + release_ref(target)) + raw[end:line_end]
+        return None if ref.value[1:] == release_ref(target) else (old, new)
     except UpdateError:
         raise
     except (yaml.YAMLError, KeyError, AttributeError, TypeError, IndexError) as exc:
@@ -359,8 +381,7 @@ class ReaderManager:
         self.auto_stop = False
 
     async def start(self):
-        file = Path(__file__).with_name("manifest.json")
-        self.target = await self.hass.async_add_executor_job(lambda: json.loads(file.read_text())["version"])
+        self.target = TARGET_MARKER
         self.automatic_updates, self.entries, migrated = restore_settings(await self.storage.async_load())
         if migrated:
             await self.save()
@@ -439,7 +460,7 @@ class ReaderManager:
                 config = self.entries.get(ident, {})
                 if not (config.get("requested") or (self.automatic_updates and not self.auto_stop)):
                     continue
-                if config.get("status") == "failed" and config.get("target") == self.target and not config.get("requested"):
+                if config.get("status") == "failed" and same_firmware(config.get("target"),self.target) and not config.get("requested"):
                     continue
                 if eligibility(row,self.target) is None:
                     await self.begin(row,self.entries.setdefault(ident,{}))

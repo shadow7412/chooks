@@ -180,7 +180,8 @@ class ChooksManage extends RegistryElement {
     if(!fw)return "";
     const active=["preparing","submitting_compile","compiling","ready","submitting_upload","uploading","verifying","uncertain"].includes(fw.status);
     const canUpdate=fw.eligible&&!active;
-    return '<div class="stats"><div>Chooks firmware<strong>'+esc(fw.current||"Unknown")+'</strong></div><div>Matching release<strong>'+esc(fw.target)+'</strong></div></div><p role="status" class="muted">'+esc(fw.message||fw.status)+'</p><div class="actions">'+
+    const display=marker=>marker?esc(marker.replace(/\+fw\.([a-f0-9]{12})[a-f0-9]+$/," · $1")):"Unknown";
+    return '<div class="stats"><div>Chooks firmware<strong>'+display(fw.current)+'</strong></div><div>Target firmware<strong>'+display(fw.target)+'</strong></div></div><p role="status" class="muted">'+esc(fw.message||fw.status)+'</p><div class="actions">'+
       (canUpdate?'<button data-update-reader="'+esc(r.id)+'">Update to matching release</button>':'')+(active?'<button data-recover-reader="'+esc(r.id)+'">Resolve or abandon update</button>':'')+'</div>';
   }
   readerView() {
