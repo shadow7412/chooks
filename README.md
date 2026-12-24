@@ -2,6 +2,12 @@
 
 RFID chicken attendance monitoring for Home Assistant. A small HA custom integration owns the data; an ESPHome reader is replaceable hardware. No broker, additional server or database add-on is required.
 
+## Choose a release
+
+The current stable release, **v0.2.0**, uses the encrypted ESPHome native API. Install the matching integration and reader package release. Older v0.1.0 installations use MQTT and must upgrade both parts together; if remaining on v0.1.0, use that exact firmware tag rather than `main`. Do not mix transports.
+
+Chooks has been validated with software tests, an installed Home Assistant instance, and reader firmware compilation and OTA. Physical RFID detection distance and antenna tuning depend on your hardware and installation. Test a physical scan after setting up each reader; diagnostic emulation checks the software transport, not the antenna.
+
 ## Install (Home Assistant OS)
 
 1. In **Settings → Marketplace → Add from link**, enter `https://github.com/shadow7412/chooks`, select Integration if prompted, then install Chooks. Connect GitHub in Marketplace if prompted. Alternatively, copy `custom_components/chooks/` into the HA configuration directory so `manifest.json` is at `/config/custom_components/chooks/manifest.json` and restart HA. Then **Settings → Devices & services → Add integration → Chooks**.
@@ -9,7 +15,7 @@ RFID chicken attendance monitoring for Home Assistant. A small HA custom integra
 3. Flash the reader, add its ESPHome device in Home Assistant, open the device's ESPHome integration configuration, and enable **Allow the device to perform Home Assistant actions**. Scan a tag; it should appear in Chooks.
 4. Add the bundled Chooks attendance card below.
 
-### Dashboard and management (0.2 beta)
+### Dashboard and management
 
 After installing and setting up Chooks, add **Chooks attendance** from the dashboard card picker (or use `type: custom:chooks-attendance`). It shows attendance, last seen, last bay and overdue states, with one **Manage** link for administrators. The Chooks management panel (via **Manage** on the card, or directly at `/chooks`; intentionally hidden from the sidebar) manages names, optional editable printed identifiers and visit history, with separate confirmations for retirement and permanent deletion.
 
@@ -17,7 +23,7 @@ The Readers tab shows the native ESPHome devices, connectivity, signal, pending 
 
 The printed identifier is stored separately from the immutable scanned RFID. The optional birthday is a real calendar date (YYYY-MM-DD, no future or invented dates); set or clear it in Manage alongside the chicken name and printed tag, then Save. Existing chickens have no birthday until you set one. Retirement preserves the birthday in history/CSV, and reusing RFID starts a new lifetime with no birthday. Both reports include a Birthday column. No external lookup is performed in this version. The panel uses Home Assistant's authenticated WebSocket connection; edits, history and deletion require administrator privileges. Administration lives in the panel. If you use YAML-mode Lovelace resources, add `url: /chooks/frontend/attendance.js` with `type: module` to your configured resources list; the integration registers storage-mode resources automatically.
 
-The beta upgrades a v1 or v2 Chooks SQLite database in place, keeping existing observations and aliases. Back up the Home Assistant configuration before installing it; if reverting to an older release that cannot open the newer SQLite schema, restore the pre-upgrade Chooks database. The API-only beta requires both the integration and matching reader firmware; do not mix it with older MQTT-based firmware.
+The 0.2 release upgrades a v1 or v2 Chooks SQLite database in place, keeping existing observations and aliases. Back up the Home Assistant configuration before installing it; if reverting to an older release that cannot open the newer SQLite schema, restore the pre-upgrade Chooks database. The native-API release requires both the integration and matching reader firmware; do not mix it with older MQTT-based firmware.
 
 ### Git-backed reader setup (recommended)
 
@@ -37,7 +43,7 @@ substitutions:
 packages:
   scanner:
     url: https://github.com/shadow7412/chooks.git
-    ref: v0.2.0b5  # matching API-only beta; select the installed integration release
+    ref: v0.2.0  # matching native-API release; select the installed integration release
     refresh: 1min
     files: [firmware/packages/chooks.yaml]
 ```
@@ -127,7 +133,7 @@ CI checks pure Python storage, actual HA action schema and native sensor behavio
 
 ### Firmware identity and releases
 
-Run `python tools/firmware_identity.py --release 0.2.0b6` (substitute the new integration release)
+Run `python tools/firmware_identity.py --release 0.2.0` (substitute the new integration release)
 to prepare a release. This single command updates the HA manifest, recalculates the SHA-256
 over repository-owned shared package files and the pinned ESPHome build requirement, and
 changes the native ESPHome project marker only when those inputs changed. It also records
