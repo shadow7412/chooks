@@ -4,7 +4,7 @@ RFID chicken attendance monitoring for Home Assistant. A small HA custom integra
 
 ## Choose a release
 
-The current stable release, **v0.2.0**, uses the encrypted ESPHome native API. Install the matching integration and reader package release. Older v0.1.0 installations use MQTT and must upgrade both parts together; if remaining on v0.1.0, use that exact firmware tag rather than `main`. Do not mix transports.
+The current stable release, **v0.2.1**, uses the encrypted ESPHome native API. Install the matching integration and reader package release. Older v0.1.0 installations use MQTT and must upgrade both parts together; if remaining on v0.1.0, use that exact firmware tag rather than `main`. Do not mix transports.
 
 Chooks has been validated with software tests, an installed Home Assistant instance, and reader firmware compilation and OTA. Physical RFID detection distance and antenna tuning depend on your hardware and installation. Test a physical scan after setting up each reader; diagnostic emulation checks the software transport, not the antenna.
 
@@ -17,7 +17,9 @@ Chooks has been validated with software tests, an installed Home Assistant insta
 
 ### Dashboard and management
 
-After installing and setting up Chooks, add **Chooks attendance** from the dashboard card picker (or use `type: custom:chooks-attendance`). It shows attendance, last seen, last bay and overdue states, with one **Manage** link for administrators. The Chooks management panel (via **Manage** on the card, or directly at `/chooks`; intentionally hidden from the sidebar) manages names, optional editable printed identifiers and visit history, with separate confirmations for retirement and permanent deletion.
+After installing and setting up Chooks, add **Chooks attendance** from the dashboard card picker (or use `type: custom:chooks-attendance`). It shows attendance, last seen, last bay and overdue states, with one **Manage** link for administrators. The Chooks management panel (via **Manage** on the card, or directly at `/chooks`; intentionally hidden from the sidebar) manages names, optional editable printed identifiers and visit history, with separate confirmations for retirement and permanent deletion. The **Back** button returns to the originating dashboard or your default Home Assistant dashboard when opened directly.
+
+**v0.2.1 hotfix:** Adds management-panel Back navigation; reader firmware is unchanged.
 
 The Readers tab shows the native ESPHome devices, connectivity, signal, pending scans, antenna diagnostics, and the installed and target Chooks firmware revisions and short fingerprints (independent of the integration version). Integration-only releases keep the same firmware fingerprint and do not trigger reader builds or reboots. Legacy version-aware readers update once to fingerprint-aware firmware through the existing safe updater. For older readers without a version marker, manually bootstrap once in Device Builder. Thereafter use **Update to matching release** or explicitly enable **Automatically update all Chooks readers** once for this integration. It applies to current and future positively identified Chooks readers, not other ESPHome devices. The setting defaults to off; upgrading from per-reader automatic update settings requires a new explicit integration-wide opt-in because it expands the policy to additional readers. The updater uses the Home Assistant-configured ESPHome Device Builder, validates the exact public Chooks package pin, and compiles without flashing, then verifies the matching build/configuration and checks for a connected reader with an empty queue immediately before separate OTA upload. Only the package ref changes; local secrets and other settings are left intact. It never downgrades or retries a failed flash automatically. If package validation fails, Chooks restores the prior release pin only while the exact file hash still matches its edit; otherwise it asks you to inspect the file. Turning off automatic updating prevents a pending auto-initiated upload (but does not cancel an explicitly requested manual update, and an upload already running may finish). A scan could still arrive after the final queue check but before the actual reboot; enable automatic updates only where that small residual risk is acceptable. For an unavailable Device Builder MCP endpoint, custom/private/local packages, uncertain submissions, or interrupted jobs, inspect Device Builder and manually update if necessary. **Emulate scan** sends an RFID-format tag (including a synthetic one, e.g. `999_000000000001`) to the selected reader through its native ESPHome API. The same firmware queue and acknowledgment path is used; it does not test the physical RFID antenna. Diagnostic mode is the default and leaves flock and attendance untouched. Chooks retains exact-event receipt IDs and outcomes independently of attendance, with no chicken identity, tag or observation timestamp in the receipt; this lets acknowledgments remain verifiable even if their observation was ignored by a retirement cutoff or subsequently deleted. An unresolved status displays the request ID for troubleshooting. Explicitly select **Record as visit** to exercise new-tag registration and attendance using a marked emulated observation. Reports and visit history label recorded emulation; a visit containing both physical and emulated observations shows both sources. Reports provides a date-filtered visit log and a daily attendance grid; both include retired chickens and export CSV.
 
@@ -43,7 +45,7 @@ substitutions:
 packages:
   scanner:
     url: https://github.com/shadow7412/chooks.git
-    ref: v0.2.0  # matching native-API release; select the installed integration release
+    ref: v0.2.1  # matching native-API release; select the installed integration release
     refresh: 1min
     files: [firmware/packages/chooks.yaml]
 ```
@@ -133,7 +135,7 @@ CI checks pure Python storage, actual HA action schema and native sensor behavio
 
 ### Firmware identity and releases
 
-Run `python tools/firmware_identity.py --release 0.2.0` (substitute the new integration release)
+Run `python tools/firmware_identity.py --release 0.2.1` (substitute the new integration release)
 to prepare a release. This single command updates the HA manifest, recalculates the SHA-256
 over repository-owned shared package files and the pinned ESPHome build requirement, and
 changes the native ESPHome project marker only when those inputs changed. It also records

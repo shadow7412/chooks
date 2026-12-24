@@ -3,4 +3,5 @@ TARGET_MARKER = '0.2.0b6+fw.8a5d35b6696aeb114e7017dc002998ad5a9d817d16aeb7c3dc6a
 RELEASE_MARKERS = {
     '0.2.0': '0.2.0b6+fw.8a5d35b6696aeb114e7017dc002998ad5a9d817d16aeb7c3dc6a3bbc2efa4bab',
     '0.2.0b6': '0.2.0b6+fw.8a5d35b6696aeb114e7017dc002998ad5a9d817d16aeb7c3dc6a3bbc2efa4bab',
+    '0.2.1': '0.2.0b6+fw.8a5d35b6696aeb114e7017dc002998ad5a9d817d16aeb7c3dc6a3bbc2efa4bab',
 }

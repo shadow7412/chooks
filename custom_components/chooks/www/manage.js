@@ -1,4 +1,4 @@
-import { RegistryElement, style, esc, attendance, badge, time } from "./shared.js";
+import { RegistryElement, style, esc, attendance, badge, time, dashboardReturnPath } from "./shared.js";
 class ChooksManage extends RegistryElement {
   constructor() { super(); this.selected = null; this.editing = false; this.visits = []; this.nextOffset = null; this.message = ""; this.problem = ""; this.busy = false; this.tab = "flock"; this.reportKind = "events"; this.reportData = null; this.readerData = null; this.automaticUpdates = false; this.reportBusy = false; this.readerDraft = {}; this.readerResults = {}; }
   render() {
@@ -9,6 +9,7 @@ class ChooksManage extends RegistryElement {
     this.shadowRoot.innerHTML = '<style>'+style+`
       main { padding:24px; max-width:1200px; margin:auto; }
       header { display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap; }
+      .heading { display:flex;align-items:center;gap:12px;flex-wrap:wrap; }
       h1 { font-size:26px;margin:0; } h2 { margin:0 0 14px;font-size:20px; }
       .layout { display:grid;grid-template-columns:minmax(230px,1fr) minmax(300px,1.4fr);gap:20px;margin-top:20px;align-items:start; }
       section { padding:18px;border:1px solid var(--divider-color);border-radius:14px;background:var(--card-background-color);min-width:0; }
@@ -40,7 +41,7 @@ class ChooksManage extends RegistryElement {
       .reader {margin:12px 0}
       .rfid { overflow-wrap:anywhere;word-break:break-word; }
       @media(max-width:720px){main{padding:14px}.layout{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}section{padding:14px}}
-    </style><main><header><div><h1>Chooks</h1><p class="muted">Manage your flock and visit history</p></div><span>`+rows.length+' registered</span></header>'+
+    </style><main><header><div class="heading"><button id="back" type="button" aria-label="Back to dashboard">← Back</button><div><h1>Chooks</h1><p class="muted">Manage your flock and visit history</p></div></div><span>`+rows.length+' registered</span></header>'+
       (this.error?'<p class="error" role="alert">'+esc(this.error)+'</p><button id="retry">Retry</button>':'')+
       (this.message?'<p class="notice" role="status">'+esc(this.message)+'</p>':'')+
       (this.problem?'<p class="error" role="alert">'+esc(this.problem)+'</p>':'')+
@@ -50,6 +51,8 @@ class ChooksManage extends RegistryElement {
       (this.rows===null?'<p class="empty">Loading…</p>':!rows.length?'<p class="empty">Scan a tag to register a chicken.</p>':sorted.map(x=>'<button class="hen '+(x.tag===this.selected?'active':'')+'" data-tag="'+esc(x.tag)+'"><span><b>'+esc(x.name)+'</b><small class="muted">'+esc(x.printed_tag||x.tag)+'</small><small>'+badge(x)+'</small></span><b>'+esc(x.attendance)+'%</b></button>').join(""))+
       '</section><section>'+(hen?this.details(hen):'<p class="empty">Choose a chicken to edit its details and see its visits.</p>')+'</section></div>')+'</main>';
     const byId = id=>this.shadowRoot.getElementById(id);
+    // Replace the management entry so browser Back does not reopen the hidden panel.
+    byId("back")?.addEventListener("click",()=>window.location.replace(dashboardReturnPath(this.hass)));
     this.shadowRoot.querySelectorAll("button[data-tab]").forEach(button=>button.addEventListener("click",()=>this.selectTab(button.dataset.tab)));
     byId("reader-refresh")?.addEventListener("click",()=>this.loadReaders());
     byId("automatic-updates")?.addEventListener("change",event=>this.readerPolicy(event.target.checked));

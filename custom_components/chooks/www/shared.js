@@ -8,6 +8,26 @@ export const time = value => {
   return Number.isNaN(date.getTime()) ? "Unknown" : date.toLocaleString();
 };
 export const statusText = value => ({green:"Seen today", yellow:"No visit for 24h", red:"No visit for 7 days"})[value] || "Unknown";
+// Only return to a known same-origin Home Assistant dashboard, never arbitrary URLs.
+export function dashboardPath(value, hass, location=window.location) {
+  if (!value || !location) return null;
+  try {
+    const url = new URL(value, location.origin);
+    if (url.origin !== location.origin || url.username || url.password || url.pathname.startsWith("//")) return null;
+    const route = url.pathname.split("/")[1];
+    if (route !== "lovelace" && !route.startsWith("dashboard-") &&
+        !(Object.hasOwn(hass?.panels || {}, route) && hass.panels[route]?.component_name === "lovelace")) return null;
+    return url.pathname + url.search + url.hash;
+  } catch { return null; }
+}
+export function managementPath(hass) {
+  const from = dashboardPath(window.location?.href, hass);
+  return "/chooks" + (from ? "?return=" + encodeURIComponent(from) : "");
+}
+export function dashboardReturnPath(hass) {
+  const from = window.location ? new URLSearchParams(window.location.search).get("return") : null;
+  return dashboardPath(from, hass) || (!from && dashboardPath(document.referrer, hass)) || "/";
+}
 export const style = `
   :host { color:var(--primary-text-color); font-family:var(--paper-font-body1_-_font-family,inherit); }
   * { box-sizing:border-box; }
